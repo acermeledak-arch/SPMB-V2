@@ -1,6 +1,7 @@
 import { useForm } from 'react-hook-form'
 import { useWizardStore } from '@/store'
 import type { DataDiri } from '@/types'
+import { KECAMATAN_TANAH_BUMBU, TANAH_BUMBU_WILAYAH } from '@/data/tanahBumbu'
 import { ChevronRight } from 'lucide-react'
 import FormField from './FormField'
 
@@ -30,12 +31,46 @@ const sectionTitleStyle: React.CSSProperties = {
 export default function StepDataDiri({ onNext }: Props) {
   const { registration, updateRegistration, markStepComplete } = useWizardStore()
 
-  const { register, handleSubmit, formState: { errors } } = useForm<DataDiri>({
-    defaultValues: registration.data_diri ?? {},
+  const savedKecamatan = registration.data_diri?.kecamatan ?? ''
+  const validSavedKecamatan = Object.prototype.hasOwnProperty.call(TANAH_BUMBU_WILAYAH, savedKecamatan)
+    ? savedKecamatan
+    : ''
+  const savedDesa = registration.data_diri?.desa ?? ''
+  const validSavedDesa = validSavedKecamatan && TANAH_BUMBU_WILAYAH[validSavedKecamatan].includes(savedDesa)
+    ? savedDesa
+    : ''
+
+  const { register, handleSubmit, watch, setValue, formState: { errors } } = useForm<DataDiri>({
+    defaultValues: {
+      ...registration.data_diri,
+      kecamatan: validSavedKecamatan,
+      desa: validSavedDesa,
+    },
   })
 
+  const selectedKecamatan = watch('kecamatan') || ''
+  const desaOptions = selectedKecamatan && TANAH_BUMBU_WILAYAH[selectedKecamatan]
+    ? TANAH_BUMBU_WILAYAH[selectedKecamatan]
+    : []
+
   function onSubmit(data: DataDiri) {
-    updateRegistration({ data_diri: data })
+    const cleanData: DataDiri = {
+      nama_lengkap: data.nama_lengkap,
+      nisn: data.nisn,
+      nik: data.nik,
+      tempat_lahir: data.tempat_lahir,
+      tanggal_lahir: data.tanggal_lahir,
+      jenis_kelamin: data.jenis_kelamin,
+      agama: data.agama,
+      alamat: data.alamat,
+      rt: data.rt,
+      rw: data.rw,
+      kecamatan: data.kecamatan,
+      desa: data.desa,
+      asal_sekolah: data.asal_sekolah,
+      no_hp: data.no_hp,
+    }
+    updateRegistration({ data_diri: cleanData })
     markStepComplete('data_diri')
     onNext()
   }
@@ -80,19 +115,6 @@ export default function StepDataDiri({ onNext }: Props) {
             />
           </FormField>
         </div>
-
-        <FormField label="No. Kartu Keluarga" error={errors.no_kk?.message}>
-          <input
-            {...register('no_kk', {
-              required: 'No. KK wajib diisi',
-              pattern: { value: /^\d{16}$/, message: 'No. KK harus 16 digit' },
-            })}
-            inputMode="numeric"
-            placeholder="16 digit"
-            maxLength={16}
-            style={{ borderColor: errors.no_kk ? 'var(--color-error)' : undefined, fontVariantNumeric: 'tabular-nums' }}
-          />
-        </FormField>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
           <FormField label="Tempat lahir" error={errors.tempat_lahir?.message}>
@@ -155,22 +177,39 @@ export default function StepDataDiri({ onNext }: Props) {
           </FormField>
         </div>
 
+        <FormField label="Kecamatan (Kab. Tanah Bumbu)" error={errors.kecamatan?.message}>
+          <select
+            {...register('kecamatan', {
+              required: 'Kecamatan wajib dipilih',
+              onChange: () => setValue('desa', '', { shouldValidate: false }),
+            })}
+            style={{ borderColor: errors.kecamatan ? 'var(--color-error)' : undefined }}
+          >
+            <option value="">Pilih kecamatan</option>
+            {KECAMATAN_TANAH_BUMBU.map((kec) => (
+              <option key={kec} value={kec}>{kec}</option>
+            ))}
+          </select>
+        </FormField>
+
         <FormField label="Desa / kelurahan" error={errors.desa?.message}>
-          <input {...register('desa', { required: 'Wajib diisi' })} placeholder="Nama desa atau kelurahan" style={{ borderColor: errors.desa ? 'var(--color-error)' : undefined }} />
+          <select
+            {...register('desa', { required: 'Desa / kelurahan wajib dipilih' })}
+            disabled={!selectedKecamatan}
+            style={{
+              borderColor: errors.desa ? 'var(--color-error)' : undefined,
+              backgroundColor: !selectedKecamatan ? '#f8fafc' : undefined,
+              color: !selectedKecamatan ? '#94a3b8' : undefined,
+            }}
+          >
+            <option value="">
+              {selectedKecamatan ? 'Pilih desa / kelurahan' : 'Pilih kecamatan terlebih dahulu'}
+            </option>
+            {desaOptions.map((desa) => (
+              <option key={desa} value={desa}>{desa}</option>
+            ))}
+          </select>
         </FormField>
-
-        <FormField label="Kecamatan" error={errors.kecamatan?.message}>
-          <input {...register('kecamatan', { required: 'Wajib diisi' })} placeholder="Nama kecamatan" style={{ borderColor: errors.kecamatan ? 'var(--color-error)' : undefined }} />
-        </FormField>
-
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-          <FormField label="Kabupaten" error={errors.kabupaten?.message}>
-            <input {...register('kabupaten', { required: 'Wajib diisi' })} placeholder="Kabupaten" style={{ borderColor: errors.kabupaten ? 'var(--color-error)' : undefined }} />
-          </FormField>
-          <FormField label="Provinsi" error={errors.provinsi?.message}>
-            <input {...register('provinsi', { required: 'Wajib diisi' })} placeholder="Provinsi" style={{ borderColor: errors.provinsi ? 'var(--color-error)' : undefined }} />
-          </FormField>
-        </div>
       </div>
 
       <div style={cardStyle}>

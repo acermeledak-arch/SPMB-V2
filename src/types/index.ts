@@ -38,7 +38,7 @@ export interface DataDiri {
   nama_lengkap: string
   nisn: string
   nik: string
-  no_kk: string
+  no_kk?: string
   tempat_lahir: string
   tanggal_lahir: string
   jenis_kelamin: 'L' | 'P'
@@ -48,8 +48,8 @@ export interface DataDiri {
   rw: string
   desa: string
   kecamatan: string
-  kabupaten: string
-  provinsi: string
+  kabupaten?: string
+  provinsi?: string
   asal_sekolah: string
   no_hp: string
 }

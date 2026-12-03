@@ -513,7 +513,7 @@ function DetailModal({ reg, onClose, onVerify, onReject, onDelete, onDeleteDoc, 
                   <InfoRow label="Nama lengkap" value={dd?.nama_lengkap} />
                   <InfoRow label="NISN" value={dd?.nisn} />
                   <InfoRow label="NIK" value={dd?.nik} />
-                  <InfoRow label="No. KK" value={dd?.no_kk} />
+                  {dd?.no_kk && <InfoRow label="No. KK" value={dd.no_kk} />}
                   <InfoRow label="Tempat lahir" value={dd?.tempat_lahir} />
                   <InfoRow label="Tanggal lahir" value={dd?.tanggal_lahir ? new Date(dd.tanggal_lahir).toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' }) : undefined} />
                   <InfoRow label="Jenis kelamin" value={dd?.jenis_kelamin === 'L' ? 'Laki-laki' : dd?.jenis_kelamin === 'P' ? 'Perempuan' : undefined} />
@@ -524,10 +524,10 @@ function DetailModal({ reg, onClose, onVerify, onReject, onDelete, onDeleteDoc, 
                 <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '4px 12px' }}>
                   <InfoRow label="Alamat" value={dd?.alamat} />
                   <InfoRow label="RT / RW" value={dd?.rt && dd?.rw ? `${dd.rt} / ${dd.rw}` : undefined} />
-                  <InfoRow label="Desa" value={dd?.desa} />
+                  <InfoRow label="Desa / kelurahan" value={dd?.desa} />
                   <InfoRow label="Kecamatan" value={dd?.kecamatan} />
-                  <InfoRow label="Kabupaten" value={dd?.kabupaten} />
-                  <InfoRow label="Provinsi" value={dd?.provinsi} />
+                  {dd?.kabupaten && <InfoRow label="Kabupaten" value={dd.kabupaten} />}
+                  {dd?.provinsi && <InfoRow label="Provinsi" value={dd.provinsi} />}
                 </div>
 
                 <SectionLabel label="Sekolah asal & kontak" />
