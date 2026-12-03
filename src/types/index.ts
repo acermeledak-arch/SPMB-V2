@@ -44,8 +44,8 @@ export interface DataDiri {
   jenis_kelamin: 'L' | 'P'
   agama: string
   alamat: string
-  rt: string
-  rw: string
+  rt?: string
+  rw?: string
   desa: string
   kecamatan: string
   kabupaten?: string

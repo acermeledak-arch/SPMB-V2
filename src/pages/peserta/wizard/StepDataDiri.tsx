@@ -1,7 +1,8 @@
-import { useForm } from 'react-hook-form'
+import { Controller, useForm } from 'react-hook-form'
 import { useWizardStore } from '@/store'
 import type { DataDiri } from '@/types'
 import { KECAMATAN_TANAH_BUMBU, TANAH_BUMBU_WILAYAH } from '@/data/tanahBumbu'
+import BirthDatePicker from '@/components/BirthDatePicker'
 import { ChevronRight } from 'lucide-react'
 import FormField from './FormField'
 
@@ -40,7 +41,7 @@ export default function StepDataDiri({ onNext }: Props) {
     ? savedDesa
     : ''
 
-  const { register, handleSubmit, watch, setValue, formState: { errors } } = useForm<DataDiri>({
+  const { register, control, handleSubmit, watch, setValue, formState: { errors } } = useForm<DataDiri>({
     defaultValues: {
       ...registration.data_diri,
       kecamatan: validSavedKecamatan,
@@ -63,8 +64,8 @@ export default function StepDataDiri({ onNext }: Props) {
       jenis_kelamin: data.jenis_kelamin,
       agama: data.agama,
       alamat: data.alamat,
-      rt: data.rt,
-      rw: data.rw,
+      rt: data.rt?.trim() || undefined,
+      rw: data.rw?.trim() || undefined,
       kecamatan: data.kecamatan,
       desa: data.desa,
       asal_sekolah: data.asal_sekolah,
@@ -120,16 +121,23 @@ export default function StepDataDiri({ onNext }: Props) {
           <FormField label="Tempat lahir" error={errors.tempat_lahir?.message}>
             <input
               {...register('tempat_lahir', { required: 'Wajib diisi' })}
-              placeholder="Kota atau kabupaten"
+              placeholder="Sesuai akta kelahiran"
               style={{ borderColor: errors.tempat_lahir ? 'var(--color-error)' : undefined }}
             />
           </FormField>
 
           <FormField label="Tanggal lahir" error={errors.tanggal_lahir?.message}>
-            <input
-              {...register('tanggal_lahir', { required: 'Wajib diisi' })}
-              type="date"
-              style={{ borderColor: errors.tanggal_lahir ? 'var(--color-error)' : undefined }}
+            <Controller
+              name="tanggal_lahir"
+              control={control}
+              rules={{ required: 'Wajib dipilih' }}
+              render={({ field }) => (
+                <BirthDatePicker
+                  value={field.value}
+                  onChange={field.onChange}
+                  hasError={Boolean(errors.tanggal_lahir)}
+                />
+              )}
             />
           </FormField>
         </div>
@@ -169,11 +177,11 @@ export default function StepDataDiri({ onNext }: Props) {
         </FormField>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-          <FormField label="RT" error={errors.rt?.message}>
-            <input {...register('rt', { required: 'Wajib diisi' })} inputMode="numeric" placeholder="001" maxLength={3} style={{ borderColor: errors.rt ? 'var(--color-error)' : undefined }} />
+          <FormField label="RT (opsional)" required={false} error={errors.rt?.message}>
+            <input {...register('rt')} inputMode="numeric" placeholder="001" maxLength={3} />
           </FormField>
-          <FormField label="RW" error={errors.rw?.message}>
-            <input {...register('rw', { required: 'Wajib diisi' })} inputMode="numeric" placeholder="001" maxLength={3} style={{ borderColor: errors.rw ? 'var(--color-error)' : undefined }} />
+          <FormField label="RW (opsional)" required={false} error={errors.rw?.message}>
+            <input {...register('rw')} inputMode="numeric" placeholder="001" maxLength={3} />
           </FormField>
         </div>
 

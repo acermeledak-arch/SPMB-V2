@@ -523,7 +523,7 @@ function DetailModal({ reg, onClose, onVerify, onReject, onDelete, onDeleteDoc, 
                 <SectionLabel label="Alamat tempat tinggal" />
                 <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '4px 12px' }}>
                   <InfoRow label="Alamat" value={dd?.alamat} />
-                  <InfoRow label="RT / RW" value={dd?.rt && dd?.rw ? `${dd.rt} / ${dd.rw}` : undefined} />
+                  <InfoRow label="RT / RW" value={dd?.rt || dd?.rw ? `${dd?.rt || '-'} / ${dd?.rw || '-'}` : undefined} />
                   <InfoRow label="Desa / kelurahan" value={dd?.desa} />
                   <InfoRow label="Kecamatan" value={dd?.kecamatan} />
                   {dd?.kabupaten && <InfoRow label="Kabupaten" value={dd.kabupaten} />}
