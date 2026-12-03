@@ -59,11 +59,11 @@ export default function SplashScreen({ onFinish }: SplashScreenProps) {
             animate={{ opacity: 1, scale: 1 }}
             transition={{ delay: CONTENT_DELAY, duration: 0.45, ease: 'easeOut' }}
             style={{
-              width: 'clamp(72px, 20vw, 96px)',
-              height: 'clamp(72px, 20vw, 96px)',
+              width: 'clamp(94px, 26vw, 125px)',
+              height: 'clamp(94px, 26vw, 125px)',
               objectFit: 'contain',
-              marginBottom: 16,
-              filter: 'drop-shadow(0 8px 20px rgba(0,0,0,0.28))',
+              marginBottom: 20,
+              filter: 'drop-shadow(0 10px 24px rgba(0,0,0,0.28))',
               willChange: 'transform, opacity',
             }}
           />
@@ -78,7 +78,7 @@ export default function SplashScreen({ onFinish }: SplashScreenProps) {
               whiteSpace: 'nowrap',
               lineHeight: 1.08,
               padding: '4px 0',
-              marginBottom: 8,
+              marginBottom: 10,
               maxWidth: '100%',
             }}
           >
@@ -96,7 +96,7 @@ export default function SplashScreen({ onFinish }: SplashScreenProps) {
                 }}
                 style={{
                   fontFamily: 'var(--font-display)',
-                  fontSize: 'clamp(2.5rem, 11vw, 3.75rem)',
+                  fontSize: 'clamp(3.25rem, 14.3vw, 4.875rem)',
                   fontWeight: 900,
                   color: '#ffffff',
                   letterSpacing: '-0.03em',
@@ -120,10 +120,10 @@ export default function SplashScreen({ onFinish }: SplashScreenProps) {
               }}
               style={{
                 fontFamily: 'var(--font-display)',
-                fontSize: 'clamp(1.25rem, 5.2vw, 1.75rem)',
+                fontSize: 'clamp(1.625rem, 6.8vw, 2.275rem)',
                 fontWeight: 400,
                 color: 'rgba(255,255,255,0.9)',
-                marginLeft: 'clamp(6px, 2vw, 10px)',
+                marginLeft: 'clamp(8px, 2.6vw, 13px)',
                 letterSpacing: '0.01em',
                 willChange: 'transform, opacity',
               }}
@@ -139,10 +139,10 @@ export default function SplashScreen({ onFinish }: SplashScreenProps) {
             transition={{ delay: CONTENT_DELAY + 0.1, duration: 0.38, ease: 'easeOut' }}
             style={{
               color: 'rgba(255,255,255,0.88)',
-              fontSize: 'clamp(0.9375rem, 4vw, 1.0625rem)',
+              fontSize: 'clamp(1.21875rem, 5.2vw, 1.375rem)',
               fontWeight: 600,
               letterSpacing: '0.01em',
-              marginBottom: 4,
+              marginBottom: 6,
               willChange: 'transform, opacity',
             }}
           >
@@ -156,7 +156,7 @@ export default function SplashScreen({ onFinish }: SplashScreenProps) {
             transition={{ delay: CONTENT_DELAY + 0.18, duration: 0.36, ease: 'easeOut' }}
             style={{
               color: 'rgba(255,255,255,0.68)',
-              fontSize: 'clamp(0.75rem, 3.4vw, 0.875rem)',
+              fontSize: 'clamp(0.975rem, 4.4vw, 1.1375rem)',
               fontWeight: 500,
               willChange: 'transform, opacity',
             }}
@@ -173,7 +173,7 @@ export default function SplashScreen({ onFinish }: SplashScreenProps) {
               position: 'absolute',
               bottom: 'calc(44px + env(safe-area-inset-bottom, 0px))',
               display: 'flex',
-              gap: 8,
+              gap: 10,
             }}
           >
             {[0, 1, 2].map((i) => (
@@ -182,8 +182,8 @@ export default function SplashScreen({ onFinish }: SplashScreenProps) {
                 animate={{ scale: [1, 1.45, 1], opacity: [0.35, 1, 0.35] }}
                 transition={{ duration: 0.75, repeat: Infinity, delay: i * 0.18 }}
                 style={{
-                  width: 7,
-                  height: 7,
+                  width: 9,
+                  height: 9,
                   borderRadius: '50%',
                   background: 'rgba(255,255,255,0.78)',
                   willChange: 'transform, opacity',
