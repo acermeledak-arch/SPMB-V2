@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useWizardStore, useSystemStore } from '@/store'
 import { supabase, isSupabaseConfigured } from '@/lib/supabase'
@@ -6,9 +6,9 @@ import { useDocumentTypes } from '@/hooks/useDocumentTypes'
 import { deleteFromGDrive } from '@/lib/gas'
 import {
   CheckCircle2, Loader2, AlertCircle, AlertTriangle,
-  SearchCheck, Copy, Check, UserPlus, ChevronLeft,
+  SearchCheck, Copy, Check, ChevronLeft,
 } from 'lucide-react'
-import { motion } from 'framer-motion'
+import { motion, AnimatePresence } from 'framer-motion'
 
 interface Props { onNext: () => void; onBack: () => void }
 
@@ -26,6 +26,28 @@ export default function StepSubmit({ onBack }: Props) {
   const [regNumber, setRegNumber] = useState<string | null>(null)
   const [agreed, setAgreed] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [countdown, setCountdown] = useState(4)
+
+  const goToStatus = useCallback(() => {
+    reset()
+    navigate('/status', { replace: true })
+  }, [reset, navigate])
+
+  // Auto-redirect ke halaman status pendaftaran setelah pop-up berhasil tampil
+  useEffect(() => {
+    if (state !== 'done' || !regNumber) return
+
+    if (countdown <= 0) {
+      goToStatus()
+      return
+    }
+
+    const timer = setTimeout(() => {
+      setCountdown((c) => c - 1)
+    }, 1000)
+
+    return () => clearTimeout(timer)
+  }, [state, regNumber, countdown, goToStatus])
 
   async function handleSubmit() {
     if (!agreed) return
@@ -85,10 +107,11 @@ export default function StepSubmit({ onBack }: Props) {
         Promise.allSettled(orphanedDocs.map((d) => deleteFromGDrive(d.file_id!)))
       }
 
-      setRegNumber(result.registration_number)
+      // Simpan nomor pendaftaran agar /status langsung menampilkan data pendaftar ini
       setLastRegistrationNumber(result.registration_number)
+      setRegNumber(result.registration_number)
+      setCountdown(4)
       setState('done')
-      reset()
     } catch (err: unknown) {
       console.error('Submit error:', err)
       setError(err instanceof Error ? err.message : 'Gagal mengirim data. Periksa koneksi lalu coba lagi.')
@@ -103,156 +126,7 @@ export default function StepSubmit({ onBack }: Props) {
     setTimeout(() => setCopied(false), 2000)
   }
 
-  // Bukti Pendaftaran Berhasil
-  if (state === 'done') {
-    return (
-      <motion.div
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-        style={{
-          background: '#ffffff',
-          border: '1px solid #e2e8f0',
-          borderRadius: 16,
-          padding: 24,
-          textAlign: 'center',
-          boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
-        }}
-      >
-        <div
-          style={{
-            width: 56,
-            height: 56,
-            borderRadius: 16,
-            background: '#f0fdf4',
-            border: '1px solid #bbf7d0',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            margin: '0 auto 16px',
-          }}
-        >
-          <CheckCircle2 size={28} strokeWidth={1.75} color="#16a34a" />
-        </div>
-
-        <h2 style={{ fontSize: '1.125rem', fontWeight: 600, marginBottom: 8, color: '#0f172a' }}>
-          Pendaftaran berhasil dikirim
-        </h2>
-        <p style={{ fontSize: '0.875rem', color: '#475569', marginBottom: 20, lineHeight: 1.55 }}>
-          {studentUploadEnabled
-            ? 'Data dan berkas Anda sudah diterima panitia. Simpan atau tangkap layar nomor pendaftaran berikut.'
-            : 'Data pendaftaran Anda sudah diterima panitia. Simpan nomor pendaftaran berikut dan siapkan berkas fisik asli untuk dipindai panitia saat verifikasi atau daftar ulang.'}
-        </p>
-
-        {/* Kartu Bukti Nomor Pendaftaran */}
-        <div
-          style={{
-            background: '#1e40af',
-            borderRadius: 14,
-            padding: '20px 24px',
-            margin: '0 auto 20px',
-            maxWidth: 300,
-            color: '#ffffff',
-          }}
-        >
-          <p style={{ color: 'rgba(255,255,255,0.78)', fontSize: '0.75rem', fontWeight: 500, marginBottom: 6 }}>
-            Nomor pendaftaran
-          </p>
-          <p
-            style={{
-              color: '#ffffff',
-              fontSize: '1.5rem',
-              fontWeight: 700,
-              letterSpacing: '0.03em',
-              fontVariantNumeric: 'tabular-nums',
-              marginBottom: 14,
-            }}
-          >
-            {regNumber}
-          </p>
-          <button
-            type="button"
-            onClick={handleCopy}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              height: 32,
-              padding: '0 12px',
-              borderRadius: 8,
-              border: '1px solid rgba(255,255,255,0.25)',
-              background: 'rgba(255,255,255,0.14)',
-              color: '#ffffff',
-              fontSize: '0.75rem',
-              fontWeight: 600,
-              cursor: 'pointer',
-            }}
-          >
-            {copied ? <><Check size={14} strokeWidth={1.75} /> Tersalin</> : <><Copy size={14} strokeWidth={1.75} /> Salin nomor</>}
-          </button>
-        </div>
-
-        <p style={{ fontSize: '0.8125rem', color: '#475569', marginBottom: 24, lineHeight: 1.6 }}>
-          Gunakan nomor pendaftaran, NISN, atau No. HP pada menu <strong style={{ fontWeight: 600, color: '#0f172a' }}>Cek status</strong> untuk memantau verifikasi, kelulusan, dan jadwal daftar ulang.
-        </p>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <button
-            type="button"
-            onClick={() => navigate('/status')}
-            style={{
-              width: '100%',
-              height: 48,
-              background: '#1a56db',
-              color: '#ffffff',
-              borderRadius: 12,
-              fontWeight: 600,
-              fontSize: '0.9375rem',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-              border: 'none',
-              cursor: 'pointer',
-            }}
-          >
-            <SearchCheck size={18} strokeWidth={1.75} />
-            Lihat status berkas
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              reset()
-              setState('idle')
-              setRegNumber(null)
-              setAgreed(false)
-            }}
-            style={{
-              width: '100%',
-              height: 48,
-              background: '#ffffff',
-              color: '#334155',
-              borderRadius: 12,
-              fontWeight: 600,
-              fontSize: '0.875rem',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-              border: '1px solid #cbd5e1',
-              cursor: 'pointer',
-            }}
-          >
-            <UserPlus size={16} strokeWidth={1.75} />
-            Daftar peserta lain
-          </button>
-        </div>
-      </motion.div>
-    )
-  }
-
-  // Konfirmasi & Kirim
+  // Konfirmasi & Kirim (+ Pop-up Berhasil & Auto-Redirect ke /status)
   return (
     <div>
       <div
@@ -314,6 +188,7 @@ export default function StepSubmit({ onBack }: Props) {
             type="checkbox"
             checked={agreed}
             onChange={(e) => setAgreed(e.target.checked)}
+            disabled={state === 'saving' || state === 'done'}
             style={{ width: 18, height: 18, marginTop: 2, accentColor: '#1a56db', cursor: 'pointer', flexShrink: 0 }}
           />
           <span style={{ fontSize: '0.875rem', color: '#0f172a', lineHeight: 1.55 }}>
@@ -333,7 +208,7 @@ export default function StepSubmit({ onBack }: Props) {
         <button
           type="button"
           onClick={onBack}
-          disabled={state === 'saving'}
+          disabled={state === 'saving' || state === 'done'}
           style={{
             flex: 1,
             height: 48,
@@ -347,7 +222,7 @@ export default function StepSubmit({ onBack }: Props) {
             justifyContent: 'center',
             gap: 6,
             color: '#334155',
-            cursor: 'pointer',
+            cursor: state === 'saving' || state === 'done' ? 'not-allowed' : 'pointer',
           }}
         >
           <ChevronLeft size={18} strokeWidth={1.75} />
@@ -356,12 +231,12 @@ export default function StepSubmit({ onBack }: Props) {
         <button
           type="button"
           onClick={handleSubmit}
-          disabled={!agreed || state === 'saving'}
+          disabled={!agreed || state === 'saving' || state === 'done'}
           style={{
             flex: 2,
             height: 48,
-            background: (!agreed || state === 'saving') ? '#e2e8f0' : '#16a34a',
-            color: (!agreed || state === 'saving') ? '#64748b' : '#ffffff',
+            background: (!agreed || state === 'saving' || state === 'done') ? '#e2e8f0' : '#16a34a',
+            color: (!agreed || state === 'saving' || state === 'done') ? '#64748b' : '#ffffff',
             borderRadius: 12,
             fontWeight: 600,
             fontSize: '0.9375rem',
@@ -370,7 +245,7 @@ export default function StepSubmit({ onBack }: Props) {
             justifyContent: 'center',
             gap: 8,
             border: 'none',
-            cursor: agreed && state !== 'saving' ? 'pointer' : 'not-allowed',
+            cursor: agreed && state !== 'saving' && state !== 'done' ? 'pointer' : 'not-allowed',
             transition: 'background-color 0.15s ease',
           }}
         >
@@ -387,6 +262,144 @@ export default function StepSubmit({ onBack }: Props) {
           )}
         </button>
       </div>
+
+      {/* Pop-up Pendaftaran Berhasil + Auto-Redirect ke /status */}
+      <AnimatePresence>
+        {state === 'done' && regNumber && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18, ease: 'easeOut' }}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 300,
+              background: 'rgba(15, 23, 42, 0.6)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 20,
+            }}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: 0.22, ease: 'easeOut' }}
+              style={{
+                width: '100%',
+                maxWidth: 380,
+                background: '#ffffff',
+                borderRadius: 16,
+                border: '1px solid #e2e8f0',
+                padding: 24,
+                textAlign: 'center',
+                boxShadow: '0 20px 50px rgba(15, 23, 42, 0.25)',
+              }}
+            >
+              <div
+                style={{
+                  width: 56,
+                  height: 56,
+                  borderRadius: 16,
+                  background: '#f0fdf4',
+                  border: '1px solid #bbf7d0',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  margin: '0 auto 14px',
+                }}
+              >
+                <CheckCircle2 size={28} strokeWidth={1.75} color="#15803d" />
+              </div>
+
+              <h2 style={{ fontSize: '1.125rem', fontWeight: 700, color: '#0f172a', marginBottom: 6 }}>
+                Pendaftaran berhasil dikirim
+              </h2>
+              <p style={{ fontSize: '0.8125rem', color: '#475569', marginBottom: 16, lineHeight: 1.55 }}>
+                {studentUploadEnabled
+                  ? 'Data dan berkas Anda sudah diterima panitia. Simpan nomor pendaftaran berikut.'
+                  : 'Data pendaftaran Anda sudah diterima panitia. Simpan nomor berikut dan bawa berkas fisik asli saat verifikasi atau daftar ulang.'}
+              </p>
+
+              {/* Kartu Nomor Pendaftaran */}
+              <div
+                style={{
+                  background: '#1e40af',
+                  borderRadius: 12,
+                  padding: '16px 20px',
+                  marginBottom: 16,
+                  color: '#ffffff',
+                }}
+              >
+                <p style={{ color: 'rgba(255,255,255,0.8)', fontSize: '0.75rem', fontWeight: 500, marginBottom: 4 }}>
+                  Nomor pendaftaran
+                </p>
+                <p
+                  style={{
+                    color: '#ffffff',
+                    fontSize: '1.375rem',
+                    fontWeight: 700,
+                    letterSpacing: '0.03em',
+                    fontVariantNumeric: 'tabular-nums',
+                    marginBottom: 12,
+                  }}
+                >
+                  {regNumber}
+                </p>
+                <button
+                  type="button"
+                  onClick={handleCopy}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    height: 32,
+                    padding: '0 12px',
+                    borderRadius: 8,
+                    border: '1px solid rgba(255,255,255,0.25)',
+                    background: 'rgba(255,255,255,0.14)',
+                    color: '#ffffff',
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {copied ? <><Check size={14} strokeWidth={1.75} /> Tersalin</> : <><Copy size={14} strokeWidth={1.75} /> Salin nomor</>}
+                </button>
+              </div>
+
+              <p style={{ fontSize: '0.75rem', color: '#64748b', marginBottom: 14, fontVariantNumeric: 'tabular-nums' }}>
+                Mengalihkan otomatis ke halaman Cek Status dalam <strong style={{ color: '#1a56db' }}>{countdown}</strong> detik...
+              </p>
+
+              <button
+                type="button"
+                onClick={goToStatus}
+                style={{
+                  width: '100%',
+                  height: 46,
+                  background: '#1a56db',
+                  color: '#ffffff',
+                  borderRadius: 12,
+                  fontWeight: 600,
+                  fontSize: '0.9375rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 8,
+                  border: 'none',
+                  cursor: 'pointer',
+                }}
+              >
+                <SearchCheck size={18} strokeWidth={1.75} />
+                Lihat status sekarang
+              </button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   )
 }
