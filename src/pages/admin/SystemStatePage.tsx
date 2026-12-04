@@ -3,11 +3,13 @@ import { motion, AnimatePresence } from 'framer-motion'
 import {
   Settings2, Activity, Calendar, Users, ChevronRight,
   CheckCircle, AlertCircle, Save, RefreshCw, Info, KeyRound,
-  MapPin, Trophy, Heart, ArrowLeftRight, FileUp, ScanLine
+  MapPin, Trophy, Heart, ArrowLeftRight, FileUp, ScanLine,
+  RotateCcw, Trash2, AlertTriangle
 } from 'lucide-react'
 import { useSystemStore } from '@/store'
 import { useSystemSettings } from '@/hooks/useAdminData'
 import { changeAdminPin } from '@/lib/adminAuth'
+import { supabase } from '@/lib/supabase'
 import { syncLulusQueue, formatIndonesianFullDate } from '@/lib/queueSync'
 import type { SystemState, JalurPendaftaran } from '@/types'
 
@@ -86,6 +88,12 @@ export default function SystemStatePage() {
   const [confirmNewPin, setConfirmNewPin] = useState('')
   const [savingPin, setSavingPin] = useState(false)
 
+  // Reset Counter Nomor Pendaftaran / Antrian
+  const [resetModalMode, setResetModalMode] = useState<'counter' | 'clear' | null>(null)
+  const [resetStartNum, setResetStartNum] = useState('1')
+  const [resetPin, setResetPin] = useState('')
+  const [resettingCounter, setResettingCounter] = useState(false)
+
   // Local editable fields
   const [quota, setQuota] = useState('')
   const [dailyQuota, setDailyQuota] = useState('')
@@ -126,7 +134,7 @@ export default function SystemStatePage() {
         if (res.error) {
           showToast('Status diubah ke Daftar Ulang, namun sinkron antrian gagal: ' + res.error, 'error')
         } else if (res.total > 0) {
-          showToast(`Daftar Ulang aktif · ${res.total} siswa lulus masuk antrian (001–${String(res.total).padStart(3, '0')})`, 'success')
+          showToast(`Daftar Ulang aktif · ${res.total} siswa lulus masuk antrian (mengikuti nomor pendaftaran)`, 'success')
         } else {
           showToast('Status diubah ke Daftar Ulang (belum ada siswa ditetapkan Lulus)', 'success')
         }
@@ -236,6 +244,54 @@ export default function SystemStatePage() {
     } else {
       showToast(res.error ?? 'Gagal mengubah PIN', 'error')
     }
+  }
+
+  const openResetModal = (mode: 'counter' | 'clear') => {
+    setResetStartNum('1')
+    setResetPin('')
+    setResetModalMode(mode)
+  }
+
+  const handleConfirmResetCounter = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!resetModalMode) return
+    const parsedStart = Math.max(1, Math.floor(Number(resetStartNum) || 1))
+    if (!resetPin.trim()) {
+      showToast('Masukkan PIN Admin untuk konfirmasi', 'error')
+      return
+    }
+    setResettingCounter(true)
+    const { data, error } = await supabase.rpc('reset_registration_counter', {
+      pin_input: resetPin.trim(),
+      start_from: parsedStart,
+      clear_data: resetModalMode === 'clear',
+    })
+    setResettingCounter(false)
+
+    if (error) {
+      showToast(
+        error.message.includes('reset_registration_counter')
+          ? 'Fungsi reset belum dipasang di Supabase SQL Editor'
+          : 'Gagal reset counter: ' + error.message,
+        'error'
+      )
+      return
+    }
+
+    const res = data as { success?: boolean; next_number?: string; cleared?: boolean; error?: string } | null
+    if (!res?.success) {
+      showToast(res?.error ?? 'Gagal mereset nomor pendaftaran', 'error')
+      return
+    }
+
+    setResetModalMode(null)
+    setResetPin('')
+    showToast(
+      res.cleared
+        ? `Data simulasi dihapus · Nomor berikutnya mulai dari ${res.next_number}`
+        : `Counter direset · Nomor pendaftaran berikutnya: ${res.next_number}`,
+      'success'
+    )
   }
 
   const currentState = settings?.state ?? 'pendaftaran_dibuka'
@@ -966,6 +1022,91 @@ export default function SystemStatePage() {
             </button>
           </form>
         </section>
+
+        {/* ─ Pemeliharaan: Reset Nomor Pendaftaran & Antrian ────────────────── */}
+        <section
+          style={{
+            background: '#ffffff',
+            border: '1px solid #e2e8f0',
+            borderRadius: 12,
+            padding: 20,
+            boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+            <div
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 8,
+                background: '#fffbeb',
+                border: '1px solid #fde68a',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <RotateCcw size={17} strokeWidth={1.75} color="#b45309" />
+            </div>
+            <div>
+              <h2 style={{ fontWeight: 600, fontSize: '0.9375rem', color: '#0f172a' }}>
+                Reset nomor pendaftaran & antrian
+              </h2>
+              <p style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 2 }}>
+                Kembalikan urutan ke SPMB-001 (antrian 001) setelah selesai simulasi uji coba
+              </p>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <button
+              type="button"
+              onClick={() => openResetModal('counter')}
+              style={{
+                width: '100%',
+                padding: '12px 14px',
+                borderRadius: 10,
+                border: '1px solid #bfdbfe',
+                background: '#eff6ff',
+                color: '#1e40af',
+                fontSize: '0.875rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+              }}
+            >
+              <RotateCcw size={15} strokeWidth={1.75} />
+              Reset nomor urut saja (tanpa hapus data)
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openResetModal('clear')}
+              style={{
+                width: '100%',
+                padding: '12px 14px',
+                borderRadius: 10,
+                border: '1px solid #fecaca',
+                background: '#fef2f2',
+                color: '#dc2626',
+                fontSize: '0.875rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+              }}
+            >
+              <Trash2 size={15} strokeWidth={1.75} />
+              Hapus semua data simulasi & reset ke SPMB-001
+            </button>
+          </div>
+        </section>
       </div>
 
       {/* Confirm Dialog */}
@@ -1050,6 +1191,175 @@ export default function SystemStatePage() {
             </motion.div>
           </motion.div>
         )}
+      </AnimatePresence>
+
+      {/* Modal Konfirmasi Reset Nomor Pendaftaran / Antrian */}
+      <AnimatePresence>
+        {resetModalMode && (() => {
+          const previewNum = Math.max(1, Math.floor(Number(resetStartNum) || 1))
+          const previewCode = previewNum < 1000 ? String(previewNum).padStart(3, '0') : String(previewNum)
+          const isClear = resetModalMode === 'clear'
+          return (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16, ease: 'easeOut' }}
+              style={{
+                position: 'fixed',
+                inset: 0,
+                background: 'rgba(15, 23, 42, 0.54)',
+                zIndex: 210,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: 16,
+              }}
+              onClick={() => !resettingCounter && setResetModalMode(null)}
+            >
+              <motion.form
+                onSubmit={handleConfirmResetCounter}
+                initial={{ y: 16, scale: 0.96, opacity: 0 }}
+                animate={{ y: 0, scale: 1, opacity: 1 }}
+                exit={{ y: 12, scale: 0.96, opacity: 0 }}
+                transition={{ duration: 0.18, ease: 'easeOut' }}
+                style={{
+                  background: '#ffffff',
+                  borderRadius: 16,
+                  padding: '22px 20px',
+                  width: '100%',
+                  maxWidth: 420,
+                  border: '1px solid #e2e8f0',
+                  boxShadow: '0 20px 44px rgba(15, 23, 42, 0.22)',
+                }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <h3 style={{ fontWeight: 700, fontSize: '1rem', color: '#0f172a', marginBottom: 6 }}>
+                  {isClear ? 'Hapus data simulasi & reset nomor?' : 'Reset counter nomor pendaftaran'}
+                </h3>
+                <p style={{ fontSize: '0.8125rem', color: '#475569', lineHeight: 1.55, marginBottom: 14 }}>
+                  {isClear
+                    ? 'Seluruh pendaftar, catatan dokumen, kelulusan, daftar ulang, dan antrian akan dihapus permanen. Pengaturan sistem, PIN Admin, jenis dokumen, dan pengumuman tetap aman.'
+                    : 'Hanya mengatur ulang urutan nomor pendaftaran berikutnya tanpa menghapus pendaftar yang sudah tersimpan.'}
+                </p>
+
+                {isClear && (
+                  <div
+                    style={{
+                      background: '#fef2f2',
+                      border: '1px solid #fecaca',
+                      borderRadius: 10,
+                      padding: '10px 12px',
+                      marginBottom: 14,
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 8,
+                    }}
+                  >
+                    <AlertTriangle size={16} strokeWidth={1.75} color="#dc2626" style={{ flexShrink: 0, marginTop: 1 }} />
+                    <p style={{ fontSize: '0.75rem', color: '#991b1b', lineHeight: 1.5 }}>
+                      Tindakan ini tidak dapat dibatalkan. Jika ada berkas uji coba di Google Drive, hapus folder uji cobanya secara manual di Drive.
+                    </p>
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 16 }}>
+                  <div>
+                    <label style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: 6 }}>
+                      Mulai dari nomor urut
+                    </label>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <input
+                        type="number"
+                        min={1}
+                        max={9999}
+                        value={resetStartNum}
+                        onChange={(e) => setResetStartNum(e.target.value)}
+                        style={{ flex: 1, fontVariantNumeric: 'tabular-nums' }}
+                      />
+                      <span
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: 10,
+                          background: '#eff6ff',
+                          border: '1px solid #bfdbfe',
+                          color: '#1e40af',
+                          fontSize: '0.8125rem',
+                          fontWeight: 700,
+                          fontVariantNumeric: 'tabular-nums',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        SPMB-{previewCode} · {previewCode}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: 6 }}>
+                      Konfirmasi PIN Admin
+                    </label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      value={resetPin}
+                      onChange={(e) => setResetPin(e.target.value)}
+                      placeholder="Masukkan PIN Admin"
+                      autoFocus
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    disabled={resettingCounter}
+                    onClick={() => setResetModalMode(null)}
+                    style={{
+                      flex: 1,
+                      padding: '12px',
+                      borderRadius: 10,
+                      border: '1px solid #cbd5e1',
+                      background: '#ffffff',
+                      color: '#334155',
+                      fontWeight: 600,
+                      fontSize: '0.875rem',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={resettingCounter || !resetPin.trim()}
+                    style={{
+                      flex: 2,
+                      padding: '12px',
+                      borderRadius: 10,
+                      border: 'none',
+                      background: resettingCounter || !resetPin.trim() ? '#cbd5e1' : isClear ? '#dc2626' : '#1a56db',
+                      fontWeight: 600,
+                      fontSize: '0.875rem',
+                      color: '#ffffff',
+                      cursor: resettingCounter || !resetPin.trim() ? 'not-allowed' : 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 8,
+                    }}
+                  >
+                    {resettingCounter
+                      ? <RefreshCw size={15} strokeWidth={1.75} style={{ animation: 'spin 1s linear infinite' }} />
+                      : isClear
+                        ? <Trash2 size={15} strokeWidth={1.75} />
+                        : <RotateCcw size={15} strokeWidth={1.75} />}
+                    {isClear ? 'Hapus & reset' : 'Reset counter'}
+                  </button>
+                </div>
+              </motion.form>
+            </motion.div>
+          )
+        })()}
       </AnimatePresence>
 
       {/* Toast */}

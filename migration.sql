@@ -319,7 +319,6 @@ DECLARE
   v_state        TEXT;
   v_active_jalur TEXT[];
   v_jalur        TEXT;
-  v_year         TEXT;
   v_seq          BIGINT;
   v_nomor        TEXT;
   v_nama         TEXT;
@@ -362,10 +361,12 @@ BEGIN
     );
   END IF;
 
-  -- 4. Generate nomor pendaftaran atomik (SPMB-2027-0001)
-  v_year  := split_part(COALESCE(p_academic_year, '2027/2028'), '/', 1);
+  -- 4. Generate nomor pendaftaran atomik (SPMB-001, SPMB-002, dst.)
   v_seq   := nextval('public.registration_seq');
-  v_nomor := 'SPMB-' || v_year || '-' || lpad(v_seq::TEXT, 4, '0');
+  v_nomor := 'SPMB-' || CASE
+    WHEN v_seq < 1000 THEN lpad(v_seq::TEXT, 3, '0')
+    ELSE v_seq::TEXT
+  END;
 
   -- 5. Simpan data registrasi
   INSERT INTO public.registrations (
@@ -517,6 +518,70 @@ END;
 $$;
 
 
+-- 9f. Reset counter nomor pendaftaran / antrian (dilindungi PIN Admin)
+CREATE OR REPLACE FUNCTION public.reset_registration_counter(
+  pin_input  TEXT,
+  start_from INT DEFAULT 1,
+  clear_data BOOLEAN DEFAULT FALSE
+)
+RETURNS JSON
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_start      INT := COALESCE(start_from, 1);
+  v_next_nomor TEXT;
+  v_conflict   BOOLEAN := FALSE;
+BEGIN
+  -- 1. Verifikasi PIN Admin
+  IF NOT public.verify_admin_pin(pin_input) THEN
+    RETURN json_build_object('success', false, 'error', 'PIN Admin tidak sesuai.');
+  END IF;
+
+  IF v_start < 1 THEN
+    RETURN json_build_object('success', false, 'error', 'Nomor awal minimal 1.');
+  END IF;
+
+  v_next_nomor := 'SPMB-' || CASE
+    WHEN v_start < 1000 THEN lpad(v_start::TEXT, 3, '0')
+    ELSE v_start::TEXT
+  END;
+
+  -- 2. Hapus data simulasi jika diminta, atau cek bentrok jika hanya reset counter
+  IF clear_data THEN
+    TRUNCATE TABLE
+      public.antrian,
+      public.daftar_ulang,
+      public.kelulusan,
+      public.dokumen,
+      public.registrations
+    RESTART IDENTITY CASCADE;
+  ELSE
+    SELECT EXISTS(
+      SELECT 1 FROM public.registrations WHERE registration_number = v_next_nomor
+    ) INTO v_conflict;
+
+    IF v_conflict THEN
+      RETURN json_build_object(
+        'success', false,
+        'error', 'Nomor ' || v_next_nomor || ' sudah dipakai pendaftar yang ada. Gunakan nomor awal lebih besar atau pilih mode hapus data simulasi.'
+      );
+    END IF;
+  END IF;
+
+  -- 3. Set nilai sequence berikutnya (is_called = false agar nextval() langsung mengembalikan v_start)
+  PERFORM setval('public.registration_seq', v_start, false);
+
+  RETURN json_build_object(
+    'success', true,
+    'next_number', v_next_nomor,
+    'cleared', clear_data
+  );
+END;
+$$;
+
+
 -- Grant akses RPC & tabel operasional ke client (anon & authenticated)
 -- (Tabel admin_config sengaja TIDAK diberi GRANT agar PIN hanya bisa dicek lewat RPC)
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
@@ -536,6 +601,7 @@ GRANT EXECUTE ON FUNCTION public.verify_admin_pin(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.change_admin_pin(TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.submit_registration(TEXT, JSONB, JSONB, JSONB, JSONB, JSONB) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.lookup_registration_status(TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.reset_registration_counter(TEXT, INT, BOOLEAN) TO anon, authenticated;
 
 
 -- ══════════════════════════════════════════════════════════════

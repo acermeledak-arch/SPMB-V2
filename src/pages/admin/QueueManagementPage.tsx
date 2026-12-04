@@ -200,7 +200,7 @@ export default function QueueManagementPage() {
     } else {
       const daysInfo = parsedMaxPerDay > 0 ? ` (${parsedMaxPerDay} siswa/hari)` : ''
       showToast(
-        `${res.total} siswa lulus masuk antrian (001–${String(res.total).padStart(3, '0')})${daysInfo}`,
+        `${res.total} siswa lulus masuk antrian (mengikuti nomor pendaftaran)${daysInfo}`,
         'success'
       )
       setSelectedDay('all')
@@ -441,7 +441,7 @@ export default function QueueManagementPage() {
                   Jadwal & generate antrian siswa lulus
                 </p>
                 <p style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 2 }}>
-                  Nomor 001, 002, dst. urut sesuai waktu pendaftaran online · {formatIndonesianFullDate(startDate)}
+                  Nomor antrian otomatis mengikuti nomor pendaftaran (SPMB-001 → 001) · {formatIndonesianFullDate(startDate)}
                 </p>
               </div>
             </div>

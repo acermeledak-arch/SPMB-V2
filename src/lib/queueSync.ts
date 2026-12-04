@@ -59,9 +59,27 @@ export interface SyncQueueResult {
 }
 
 /**
- * Membuat / menyinkronkan nomor antrian daftar ulang (001, 002, dst.)
- * untuk seluruh peserta dengan status kelulusan = 'lulus',
- * diurutkan berdasarkan waktu pendaftaran online (submitted_at / created_at ASC).
+ * Ekstrak kode angka antrian dari nomor pendaftaran:
+ * "SPMB-001" -> "001", "SPMB-2027-0005" -> "005", "SPMB-1024" -> "1024".
+ */
+export function extractQueueNumberFromReg(
+  registrationNumber?: string | null,
+  fallbackIndex = 0
+): string {
+  const match = /(\d+)$/.exec((registrationNumber ?? '').trim())
+  if (match) {
+    const num = Number.parseInt(match[1], 10)
+    if (!Number.isNaN(num) && num > 0) {
+      return num < 1000 ? String(num).padStart(3, '0') : String(num)
+    }
+  }
+  const fallback = fallbackIndex + 1
+  return fallback < 1000 ? String(fallback).padStart(3, '0') : String(fallback)
+}
+
+/**
+ * Membuat / menyinkronkan nomor antrian daftar ulang untuk seluruh peserta Lulus.
+ * Nomor antrian otomatis mengambil kode angka nomor pendaftaran (SPMB-001 -> 001).
  */
 export async function syncLulusQueue(options: SyncQueueOptions = {}): Promise<SyncQueueResult> {
   try {
@@ -70,13 +88,14 @@ export async function syncLulusQueue(options: SyncQueueOptions = {}): Promise<Sy
     const jam = options.jamKedatangan?.trim() || undefined
     const maxPerDay = options.maxPerDay && options.maxPerDay > 0 ? options.maxPerDay : 0
 
-    // 1. Ambil seluruh siswa yang dinyatakan Lulus beserta waktu daftarnya
+    // 1. Ambil seluruh siswa yang dinyatakan Lulus beserta nomor pendaftaran & waktu daftarnya
     const { data: kelulusanRows, error: kelErr } = await supabase
       .from('kelulusan')
       .select(`
         registration_id,
         registrations:registration_id (
           id,
+          registration_number,
           nama_lengkap,
           data_diri,
           submitted_at,
@@ -89,7 +108,9 @@ export async function syncLulusQueue(options: SyncQueueOptions = {}): Promise<Sy
 
     interface StudentEntry {
       registration_id: string
+      registration_number: string | null
       nama: string
+      sortNum: number
       sortTime: number
     }
 
@@ -98,15 +119,20 @@ export async function syncLulusQueue(options: SyncQueueOptions = {}): Promise<Sy
         const rawReg = row.registrations
         const reg = (Array.isArray(rawReg) ? rawReg[0] : rawReg) as Record<string, unknown> | null
         const dd = reg?.data_diri as { nama_lengkap?: string } | null
+        const regNumber = (reg?.registration_number as string) || null
         const nama = (reg?.nama_lengkap as string) || dd?.nama_lengkap || 'Peserta'
         const ts = (reg?.submitted_at as string) || (reg?.created_at as string) || ''
+        const numMatch = /(\d+)$/.exec((regNumber ?? '').trim())
+        const sortNum = numMatch ? Number.parseInt(numMatch[1], 10) : Number.MAX_SAFE_INTEGER
         return {
           registration_id: row.registration_id as string,
+          registration_number: regNumber,
           nama,
+          sortNum,
           sortTime: ts ? new Date(ts).getTime() : 0,
         }
       })
-      .sort((a, b) => a.sortTime - b.sortTime)
+      .sort((a, b) => (a.sortNum !== b.sortNum ? a.sortNum - b.sortNum : a.sortTime - b.sortTime))
 
     if (students.length === 0) {
       return { total: 0, created: 0, updated: 0, error: null }
@@ -130,7 +156,7 @@ export async function syncLulusQueue(options: SyncQueueOptions = {}): Promise<Sy
 
     for (let i = 0; i < students.length; i++) {
       const s = students[i]
-      const nomor = String(i + 1).padStart(3, '0')
+      const nomor = extractQueueNumberFromReg(s.registration_number, i)
       const dayOffset = maxPerDay > 0 ? Math.floor(i / maxPerDay) : 0
       const jadwalTanggal = addWorkingDays(baseDate, dayOffset)
 

@@ -18,9 +18,10 @@ export function formatIdNumber(value: string): string {
   return value.replace(/\D/g, '').replace(/(.{4})/g, '$1 ').trim()
 }
 
-/** Generate nomor pendaftaran: SPMB-2025-0001 */
-export function generateRegistrationNumber(year: number, sequence: number): string {
-  return `SPMB-${year}-${String(sequence).padStart(4, '0')}`
+/** Generate nomor pendaftaran: SPMB-001 */
+export function generateRegistrationNumber(sequence: number): string {
+  const num = sequence < 1000 ? String(sequence).padStart(3, '0') : String(sequence)
+  return `SPMB-${num}`
 }
 
 /** Compress gambar ke target size (default 2MB) */

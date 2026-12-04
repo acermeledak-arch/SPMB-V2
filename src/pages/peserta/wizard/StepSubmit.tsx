@@ -339,14 +339,17 @@ export default function StepSubmit({ onBack }: Props) {
                 <p
                   style={{
                     color: '#ffffff',
-                    fontSize: '1.375rem',
+                    fontSize: '1.5rem',
                     fontWeight: 700,
-                    letterSpacing: '0.03em',
+                    letterSpacing: '0.04em',
                     fontVariantNumeric: 'tabular-nums',
-                    marginBottom: 12,
+                    marginBottom: 6,
                   }}
                 >
                   {regNumber}
+                </p>
+                <p style={{ color: 'rgba(255,255,255,0.82)', fontSize: '0.75rem', marginBottom: 12 }}>
+                  Angka belakang otomatis menjadi nomor antrian daftar ulang Anda
                 </p>
                 <button
                   type="button"

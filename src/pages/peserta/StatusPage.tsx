@@ -230,7 +230,7 @@ export default function StatusPage() {
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="SPMB-2027-0001 / NISN / 08xxx"
+                placeholder="SPMB-001 / NISN / 08xxx"
                 style={{ width: '100%', paddingRight: query ? 36 : 16, fontVariantNumeric: 'tabular-nums' }}
               />
               {query && (
@@ -273,7 +273,7 @@ export default function StatusPage() {
             </button>
           </div>
           <p style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 8 }}>
-            Contoh: SPMB-2027-0001, 10 digit NISN, atau nomor HP saat mendaftar.
+            Contoh: SPMB-001, 10 digit NISN, atau nomor HP saat mendaftar.
           </p>
         </form>
 
