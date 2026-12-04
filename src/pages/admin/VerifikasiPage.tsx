@@ -336,7 +336,7 @@ function DetailModal({ reg, onClose, onVerify, onReject, onDelete, onDeleteDoc, 
     s === 'hidup' ? 'Hidup' : s === 'meninggal' ? 'Meninggal' : s === 'tidak_diketahui' ? 'Tidak diketahui' : '—'
   const tinggalLabel = (s?: string) => ({
     ayah_ibu: 'Bersama Ayah & Ibu', ayah: 'Bersama Ayah', ibu: 'Bersama Ibu',
-    wali: 'Bersama Wali', keluarga_lain: 'Keluarga Lain',
+    wali: 'Wali / Keluarga Lain', keluarga_lain: 'Wali / Keluarga Lain',
   }[s ?? ''] ?? '—')
 
   return (
