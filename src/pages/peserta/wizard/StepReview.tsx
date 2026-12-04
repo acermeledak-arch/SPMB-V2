@@ -23,6 +23,18 @@ const sectionTitleStyle: React.CSSProperties = {
   borderBottom: '1px solid #f1f5f9',
 }
 
+const REVIEW_LABELS: Record<string, string> = {
+  nisn: 'NISN',
+  nik: 'NIK',
+  rt: 'RT',
+  rw: 'RW',
+  no_hp: 'No. HP / WA',
+  nilai_rata_skhu: 'Nilai rata-rata SKHU',
+  nilai_tka_mtk: 'Nilai TKA Matematika',
+  nilai_tka_bindo: 'Nilai TKA B. Indonesia',
+  no_pkh: 'No. KIP / PKH / SKTM',
+}
+
 function ReviewSection({ data }: { data: Record<string, unknown> | undefined }) {
   if (!data) {
     return (
@@ -38,7 +50,7 @@ function ReviewSection({ data }: { data: Record<string, unknown> | undefined }) 
   return (
     <div>
       {entries.map(([key, val], idx) => {
-        const label = key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+        const label = REVIEW_LABELS[key] ?? key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
         return (
           <div
             key={key}

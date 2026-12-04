@@ -389,19 +389,14 @@ export default function WizardPage() {
                   padding: '12px 14px',
                   marginBottom: 12,
                   display: 'flex',
-                  alignItems: 'flex-start',
+                  alignItems: 'center',
                   gap: 10,
                 }}
               >
-                <Users size={18} strokeWidth={1.75} color="#b45309" style={{ flexShrink: 0, marginTop: 2 }} />
-                <div>
-                  <p style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#92400e', marginBottom: 4 }}>
-                    Wajib didampingi orang tua atau orang dewasa
-                  </p>
-                  <p style={{ fontSize: '0.78125rem', color: '#78350f', lineHeight: 1.55 }}>
-                    Mohon pengisian formulir dilakukan bersama orang tua, wali, atau orang dewasa agar seluruh data calon peserta (nama, NIK, NISN, alamat, dan tanggal lahir) tertulis benar tanpa salah ketik.
-                  </p>
-                </div>
+                <Users size={18} strokeWidth={1.75} color="#b45309" style={{ flexShrink: 0 }} />
+                <p style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#92400e', lineHeight: 1.4 }}>
+                  Wajib didampingi orang tua atau orang dewasa
+                </p>
               </div>
 
               {/* Blok 2: Dokumen Pendukung Pengisian */}
@@ -426,7 +421,8 @@ export default function WizardPage() {
                     { name: 'Kartu Keluarga (KK)', note: 'Untuk melihat NIK dan alamat lengkap' },
                     { name: 'Akta Kelahiran', note: 'Untuk memastikan ejaan nama, tempat & tanggal lahir' },
                     { name: 'Kartu NISN / Rapor SD', note: 'Untuk melihat 10 digit nomor NISN peserta' },
-                    { name: 'SKHU / Surat Keterangan Lulus', note: 'Untuk mencocokkan data kelulusan (bila sudah ada)' },
+                    { name: 'SKHU / Surat Keterangan Lulus', note: 'Untuk input nilai rata-rata' },
+                    { name: 'Sertifikat TKA', note: 'Untuk input nilai Matematika dan Bahasa Indonesia' },
                   ].map((doc) => (
                     <div key={doc.name} style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                       <CheckCircle2 size={15} strokeWidth={2} color="#1a56db" style={{ flexShrink: 0, marginTop: 2 }} />

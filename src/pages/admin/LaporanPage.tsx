@@ -31,7 +31,11 @@ const STATUS_LABELS: Record<string, string> = {
 // ─── CSV Export ───────────────────────────────────────────────────────────────
 
 function exportCSV(data: Registration[]) {
-  const headers = ['No', 'No. Registrasi', 'Nama Lengkap', 'NISN', 'NIK', 'JK', 'TTL', 'Asal Sekolah', 'Jalur', 'Status', 'Tgl Daftar', 'No. HP']
+  const headers = [
+    'No', 'No. Registrasi', 'Nama Lengkap', 'NISN', 'NIK', 'JK', 'TTL',
+    'Asal Sekolah', 'Nilai SKHU', 'TKA Matematika', 'TKA B. Indonesia',
+    'Jalur', 'Status', 'Tgl Daftar', 'No. HP',
+  ]
   const rows = data.map((r, i) => {
     const dd = r.data_diri
     return [
@@ -43,6 +47,9 @@ function exportCSV(data: Registration[]) {
       dd?.jenis_kelamin === 'L' ? 'Laki-laki' : 'Perempuan',
       dd ? `${dd.tempat_lahir}, ${dd.tanggal_lahir}` : '',
       dd?.asal_sekolah ?? '',
+      dd?.nilai_rata_skhu ?? '',
+      dd?.nilai_tka_mtk ?? '',
+      dd?.nilai_tka_bindo ?? '',
       r.jalur_data?.jalur ?? '',
       STATUS_LABELS[r.status] ?? r.status,
       r.created_at ? new Date(r.created_at).toLocaleDateString('id-ID') : '',

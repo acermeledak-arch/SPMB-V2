@@ -51,6 +51,9 @@ export interface DataDiri {
   kabupaten?: string
   provinsi?: string
   asal_sekolah: string
+  nilai_rata_skhu?: string
+  nilai_tka_mtk?: string
+  nilai_tka_bindo?: string
   no_hp: string
 }
 

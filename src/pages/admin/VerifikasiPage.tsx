@@ -530,9 +530,12 @@ function DetailModal({ reg, onClose, onVerify, onReject, onDelete, onDeleteDoc, 
                   {dd?.provinsi && <InfoRow label="Provinsi" value={dd.provinsi} />}
                 </div>
 
-                <SectionLabel label="Sekolah asal & kontak" />
+                <SectionLabel label="Sekolah asal, nilai & kontak" />
                 <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '4px 12px' }}>
                   <InfoRow label="Asal sekolah" value={dd?.asal_sekolah} />
+                  {dd?.nilai_rata_skhu && <InfoRow label="Rata-rata SKHU" value={dd.nilai_rata_skhu} />}
+                  {dd?.nilai_tka_mtk && <InfoRow label="TKA Matematika" value={dd.nilai_tka_mtk} />}
+                  {dd?.nilai_tka_bindo && <InfoRow label="TKA B. Indonesia" value={dd.nilai_tka_bindo} />}
                   <InfoRow label="No. HP / WA" value={dd?.no_hp} />
                 </div>
               </div>

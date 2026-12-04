@@ -11,6 +11,23 @@ interface Props { onNext: () => void; onBack: () => void }
 const AGAMA_OPTIONS = ['Islam', 'Kristen', 'Katolik', 'Hindu', 'Buddha', 'Konghucu']
 const JENIS_KELAMIN = [{ value: 'L', label: 'Laki-laki' }, { value: 'P', label: 'Perempuan' }]
 
+function validateNilai(raw?: string): true | string {
+  if (!raw || !raw.trim()) return 'Wajib diisi'
+  const normalized = raw.trim().replace(',', '.')
+  if (!/^\d{1,3}(\.\d{1,2})?$/.test(normalized)) {
+    return 'Angka 0–100 (maks. 2 desimal)'
+  }
+  const num = Number(normalized)
+  if (Number.isNaN(num) || num < 0 || num > 100) {
+    return 'Nilai harus 0 sampai 100'
+  }
+  return true
+}
+
+function normalizeNilai(raw?: string): string {
+  return (raw ?? '').trim().replace(',', '.')
+}
+
 const cardStyle: React.CSSProperties = {
   background: '#ffffff',
   border: '1px solid #e2e8f0',
@@ -69,6 +86,9 @@ export default function StepDataDiri({ onNext }: Props) {
       kecamatan: data.kecamatan,
       desa: data.desa,
       asal_sekolah: data.asal_sekolah,
+      nilai_rata_skhu: normalizeNilai(data.nilai_rata_skhu),
+      nilai_tka_mtk: normalizeNilai(data.nilai_tka_mtk),
+      nilai_tka_bindo: normalizeNilai(data.nilai_tka_bindo),
       no_hp: data.no_hp,
     }
     updateRegistration({ data_diri: cleanData })
@@ -224,7 +244,7 @@ export default function StepDataDiri({ onNext }: Props) {
       </div>
 
       <div style={cardStyle}>
-        <h2 style={sectionTitleStyle}>Asal sekolah dan kontak</h2>
+        <h2 style={sectionTitleStyle}>Asal sekolah, nilai, dan kontak</h2>
 
         <FormField label="Nama SD / MI asal" error={errors.asal_sekolah?.message}>
           <input
@@ -233,6 +253,38 @@ export default function StepDataDiri({ onNext }: Props) {
             style={{ borderColor: errors.asal_sekolah ? 'var(--color-error)' : undefined }}
           />
         </FormField>
+
+        <FormField label="Nilai rata-rata SKHU / SKL" error={errors.nilai_rata_skhu?.message}>
+          <input
+            {...register('nilai_rata_skhu', { validate: validateNilai })}
+            type="text"
+            inputMode="decimal"
+            placeholder="Contoh: 85.5"
+            style={{ borderColor: errors.nilai_rata_skhu ? 'var(--color-error)' : undefined, fontVariantNumeric: 'tabular-nums' }}
+          />
+        </FormField>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          <FormField label="Nilai TKA Matematika" error={errors.nilai_tka_mtk?.message}>
+            <input
+              {...register('nilai_tka_mtk', { validate: validateNilai })}
+              type="text"
+              inputMode="decimal"
+              placeholder="0 – 100"
+              style={{ borderColor: errors.nilai_tka_mtk ? 'var(--color-error)' : undefined, fontVariantNumeric: 'tabular-nums' }}
+            />
+          </FormField>
+
+          <FormField label="Nilai TKA B. Indonesia" error={errors.nilai_tka_bindo?.message}>
+            <input
+              {...register('nilai_tka_bindo', { validate: validateNilai })}
+              type="text"
+              inputMode="decimal"
+              placeholder="0 – 100"
+              style={{ borderColor: errors.nilai_tka_bindo ? 'var(--color-error)' : undefined, fontVariantNumeric: 'tabular-nums' }}
+            />
+          </FormField>
+        </div>
 
         <FormField label="No. HP yang bisa dihubungi" error={errors.no_hp?.message}>
           <input
