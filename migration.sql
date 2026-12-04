@@ -51,6 +51,8 @@ CREATE TABLE IF NOT EXISTS public.system_settings (
 );
 
 ALTER TABLE public.system_settings
+  ADD COLUMN IF NOT EXISTS active_jalur TEXT[] NOT NULL DEFAULT ARRAY['domisili','prestasi','afirmasi','mutasi'];
+ALTER TABLE public.system_settings
   ADD COLUMN IF NOT EXISTS student_upload_enabled BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE public.system_settings
   ADD COLUMN IF NOT EXISTS re_registration_daily_quota INTEGER NOT NULL DEFAULT 0;

@@ -4,6 +4,42 @@ Catatan kronologis seluruh perubahan, perombakan arsitektur, penambahan fitur, p
 
 ---
 
+## [2.2.0] — 2026-12-04
+
+### 1. Deployment GitHub & Vercel + Solusi Anti-Cache Stale PWA
+- **Integrasi GitHub & Vercel:** Repositori terhubung ke `https://github.com/acermeledak-arch/SPMB-V2.git` (`main`) dengan auto-deploy Vercel, konfigurasi SPA rewrite di `vercel.json` dan `public/_redirects`.
+- **Anti-Cache Stale (`vite.config.ts`, `vercel.json`, `src/main.tsx`):**
+  - Mengubah strategi Workbox PWA: mengaktifkan `skipWaiting`, `clientsClaim`, `cleanupOutdatedCaches`, `navigateFallback: null`, membatasi precache hanya untuk aset statis (`ico,png,svg,woff2` — `51.41 KiB`), dan memakai `NetworkFirst` untuk navigasi halaman agar pembaruan tidak pernah tertahan cache lama.
+  - Menambahkan header HTTP `Cache-Control: no-cache, no-store, must-revalidate` untuk `index.html`, `sw.js`, `registerSW.js`, dan `manifest.webmanifest`, serta `immutable` untuk `/assets/*`.
+  - Menambahkan `setupServiceWorkerAutoUpdate()` di `src/main.tsx` untuk cek pembaruan otomatis saat tab kembali aktif (`visibilitychange`) dan auto-reload aman saat Service Worker baru aktif (`controllerchange`, tidak memotong saat pengguna sedang mengetik di `/daftar`).
+
+### 2. Perampingan & Peningkatan UX Formulir Pendaftaran (`/daftar`)
+- **Pop-up Panduan Sebelum Daftar (`WizardPage.tsx`):** Muncul otomatis saat membuka `/daftar` fresh — menegaskan *"Wajib didampingi orang tua atau orang dewasa"* dan daftar dokumen persiapan (KK, Akta Kelahiran, Kartu NISN/Rapor SD, SKHU/SKL untuk nilai rata-rata, dan Sertifikat TKA untuk nilai Matematika & B. Indonesia).
+- **Langkah 1 — Data Diri (`StepDataDiri.tsx`, `src/data/tanahBumbu.ts`, `src/components/BirthDatePicker.tsx`):**
+  - Menghapus **No. Kartu Keluarga**, **Kabupaten**, dan **Provinsi** dari formulir (dijadikan opsional di tipe data & tampil kondisional di Panel Verifikasi untuk kompatibilitas data lama).
+  - Mengganti input teks Kecamatan & Desa menjadi **dropdown bertingkat 12 kecamatan & 153 desa/kelurahan se-Kabupaten Tanah Bumbu** (mencakup pemekaran Kusan Tengah, Teluk Kepayang, dan 4 desa definitif Satui sesuai Perda No. 14/2022).
+  - Menambahkan hint *"Sesuai akta kelahiran"* pada Tempat Lahir dan mengganti input tanggal bawaan browser dengan **`BirthDatePicker`** bertahap **1. Tahun (default 2009–2020) → 2. Bulan → 3. Tanggal**.
+  - Mempertahankan RT & RW sebagai kolom wajib dengan nilai otomatis **`000`** bila dikosongkan.
+  - Menambahkan input **Nilai rata-rata SKHU / SKL**, **Nilai TKA Matematika**, dan **Nilai TKA B. Indonesia** (mendukung koma maupun titik `0–100`), lengkap dengan tampilan rapi di `StepReview.tsx`, `VerifikasiPage.tsx`, dan kolom baru pada ekspor CSV di `LaporanPage.tsx`.
+- **Langkah 2 — Kondisi Keluarga (`StepKondisiKeluarga.tsx`):**
+  - Dropdown *Peserta tinggal bersama* kini menyesuaikan secara dinamis status hidup ayah & ibu (menyembunyikan opsi yang kontradiktif dan otomatis reset/memilih wali jika kedua orang tua meninggal/tidak diketahui).
+  - Menggabungkan opsi `Wali` & `Keluarga lain` menjadi **`Wali / keluarga lain`** (otomatis mencentang memiliki wali) serta mempertegas keterangan checkbox wali.
+- **Langkah 3 — Data Orang Tua / Wali (`StepDataOrangTua.tsx`):**
+  - Dirampingkan hanya ke informasi esensial: **Nama lengkap**, **Pekerjaan** *(menambah opsi langsung `Ibu Rumah Tangga` untuk Ibu)*, dan **No. HP / WA (opsional)** untuk Ayah/Ibu; serta **Nama**, **Hubungan**, dan **No. HP / WA** untuk Wali. Menghapus NIK, Pendidikan, dan Penghasilan karena sudah tersedia di Dapodik.
+- **Pop-up Berhasil & Auto-Redirect (`StepSubmit.tsx`):** Memperbaiki *premature reset* setelah kirim; menampilkan pop-up pendaftaran berhasil berisi nomor pendaftaran, tombol salin, hitung mundur **4 detik** otomatis ke `/status`, dan tombol **Lihat status sekarang**.
+
+### 3. Nomor Pendaftaran Singkat `SPMB-001`, Antrian Otomatis, & Tombol Reset Counter
+- **Format `SPMB-001` (`migration.sql`, `utils.ts`, `StatusPage.tsx`, `StepSubmit.tsx`):** Memperpendek nomor pendaftaran dari `SPMB-2027-0001` menjadi **`SPMB-001`** (`SPMB-001`–`SPMB-999`, aman hingga `SPMB-1000`+).
+- **Nomor Antrian Otomatis (`src/lib/queueSync.ts`, `QueueManagementPage.tsx`):** Menambahkan `extractQueueNumberFromReg()` sehingga angka belakang nomor pendaftaran (`SPMB-001`) otomatis dipakai sebagai nomor antrian daftar ulang (`001`) saat sinkronisasi siswa lulus.
+- **Tombol Reset Nomor Pendaftaran & Antrian (`SystemStatePage.tsx`, `migration.sql`):** Menambahkan RPC `public.reset_registration_counter` (dilindungi verifikasi **PIN Admin**) dan kartu kontrol di **Admin → Sistem** dengan 2 mode: *Reset nomor urut saja (tanpa hapus data)* dan *Hapus semua data simulasi & reset ke `SPMB-001`*.
+
+### 4. Pembaruan Preloader (`SplashScreen.tsx`)
+- Memperbaiki proporsi & *clipping* mobile (`clamp()`, `100dvh`, `scale: 4.5` ramah GPU) serta memperbesar seluruh elemen proporsional +30%.
+- Mengadaptasi latar navy–biru laut + lingkaran orbit tipis + kurva biru & aksen garis emas dari desain referensi, font & badge gradien **`Online`**, serta animasi logo pasca `S-P-M-B`: masuk *overshoot*, imitasi garis tepi perisai biru dengan *outer glow* (presisi mengikuti siluet `443×563` logo asli), cincin halo tunggal, dan kilatan cahaya lambat (*masked shine sweep*).
+- Menyimpan 3 titik backup eksplisit preloader di `_backups/` (**Backup No. 1**, **No. 2**, **No. 3**).
+
+---
+
 ## [2.1.0] — 2026-12-01
 
 ### 1. Audit & Pemolesan UI/UX Menyeluruh (`unslop` Mode *Light Slop* + Guardrails)

@@ -37,6 +37,13 @@ const STEP_COMPONENTS: Record<WizardStep, React.ComponentType<{ onNext: () => vo
   submit:            StepSubmit,
 }
 
+function scrollToTopInstant() {
+  if (typeof window === 'undefined') return
+  window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior })
+  document.documentElement.scrollTop = 0
+  document.body.scrollTop = 0
+}
+
 export default function WizardPage() {
   const navigate = useNavigate()
   const { state: systemState, academicYear, studentUploadEnabled } = useSystemStore()
@@ -69,6 +76,18 @@ export default function WizardPage() {
   const rawIndex = visibleSteps.findIndex((s) => s.key === effectiveStep)
   const currentIndex = rawIndex >= 0 ? rawIndex : 0
   const StepComponent = STEP_COMPONENTS[effectiveStep]
+
+  // Pastikan setiap perpindahan langkah selalu kembali mulus ke posisi paling atas (y = 0)
+  // tanpa bentrok dengan animasi exit AnimatePresence atau scroll anchoring Chrome mobile
+  useEffect(() => {
+    scrollToTopInstant()
+    const rafId = window.requestAnimationFrame(scrollToTopInstant)
+    const timerId = window.setTimeout(scrollToTopInstant, 240)
+    return () => {
+      window.cancelAnimationFrame(rafId)
+      window.clearTimeout(timerId)
+    }
+  }, [effectiveStep])
 
   if (systemState !== 'pendaftaran_dibuka') {
     return (
@@ -132,21 +151,26 @@ export default function WizardPage() {
     )
   }
 
+  function blurActiveElement() {
+    const el = document.activeElement
+    if (el instanceof HTMLElement) el.blur()
+  }
+
   function goNext() {
     const nextIndex = currentIndex + 1
     if (nextIndex < visibleSteps.length) {
+      blurActiveElement()
       setDirection(1)
       setStep(visibleSteps[nextIndex].key)
-      window.scrollTo({ top: 0, behavior: 'smooth' })
     }
   }
 
   function goBack() {
     const prevIndex = currentIndex - 1
     if (prevIndex >= 0) {
+      blurActiveElement()
       setDirection(-1)
       setStep(visibleSteps[prevIndex].key)
-      window.scrollTo({ top: 0, behavior: 'smooth' })
     }
   }
 
@@ -154,9 +178,9 @@ export default function WizardPage() {
     const target = visibleSteps[targetIndex]
     const isReachable = completedSteps.includes(target.key) || targetIndex <= currentIndex
     if (!isReachable || targetIndex === currentIndex) return
+    blurActiveElement()
     setDirection(targetIndex > currentIndex ? 1 : -1)
     setStep(target.key)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   function handleResetDraft() {
@@ -297,8 +321,8 @@ export default function WizardPage() {
       </div>
 
       {/* Step Content */}
-      <div style={{ flex: 1, padding: '16px 0 32px' }}>
-        <AnimatePresence mode="wait" custom={direction}>
+      <div style={{ flex: 1, padding: '16px 0 32px', overflowAnchor: 'none' }}>
+        <AnimatePresence mode="wait" custom={direction} onExitComplete={scrollToTopInstant}>
           <motion.div
             key={effectiveStep}
             custom={direction}
