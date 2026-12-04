@@ -23,7 +23,7 @@ const TINGGAL_BERSAMA = [
 export default function StepKondisiKeluarga({ onNext, onBack }: Props) {
   const { registration, updateRegistration, markStepComplete } = useWizardStore()
 
-  const { register, handleSubmit, formState: { errors } } = useForm<KondisiKeluarga>({
+  const { register, handleSubmit, setValue, formState: { errors } } = useForm<KondisiKeluarga>({
     defaultValues: registration.kondisi_keluarga ?? { memiliki_wali: false },
   })
 
@@ -80,7 +80,14 @@ export default function StepKondisiKeluarga({ onNext, onBack }: Props) {
 
         <FormField label="Peserta tinggal bersama" error={errors.tinggal_bersama?.message}>
           <select
-            {...register('tinggal_bersama', { required: 'Wajib dipilih' })}
+            {...register('tinggal_bersama', {
+              required: 'Wajib dipilih',
+              onChange: (e) => {
+                if (e.target.value === 'wali') {
+                  setValue('memiliki_wali', true, { shouldValidate: false })
+                }
+              },
+            })}
             style={{ borderColor: errors.tinggal_bersama ? 'var(--color-error)' : undefined }}
           >
             <option value="">Pilih</option>

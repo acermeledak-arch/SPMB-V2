@@ -1,5 +1,4 @@
-import { useEffect } from 'react'
-import { useForm, type UseFormRegister, type UseFormWatch, type UseFormSetValue, type FieldErrors } from 'react-hook-form'
+import { useForm, type UseFormRegister, type UseFormWatch, type FieldErrors } from 'react-hook-form'
 import { useWizardStore } from '@/store'
 import type { DataOrangTua } from '@/types'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
@@ -7,9 +6,17 @@ import FormField from './FormField'
 
 interface Props { onNext: () => void; onBack: () => void }
 
-const PENDIDIKAN = ['Tidak Sekolah', 'SD/MI', 'SMP/MTs', 'SMA/SMK/MA', 'D1/D2/D3', 'S1/D4', 'S2', 'S3']
-const PEKERJAAN = ['Tidak Bekerja', 'Petani', 'Nelayan', 'Buruh', 'Wiraswasta', 'PNS/TNI/Polri', 'Karyawan Swasta', 'Lainnya']
-const PENGHASILAN = ['< Rp 500.000', 'Rp 500.000 – 1.000.000', 'Rp 1.000.000 – 2.000.000', 'Rp 2.000.000 – 5.000.000', '> Rp 5.000.000']
+const PEKERJAAN = [
+  'Tidak Bekerja',
+  'Ibu Rumah Tangga',
+  'Petani',
+  'Nelayan',
+  'Buruh',
+  'Wiraswasta',
+  'PNS/TNI/Polri',
+  'Karyawan Swasta',
+  'Lainnya',
+]
 
 const cardStyle: React.CSSProperties = {
   background: '#ffffff',
@@ -38,9 +45,10 @@ function hydrateParent(parent?: DataOrangTua['ayah']) {
   if (!parent) return undefined
   const isCustomJob = Boolean(parent.pekerjaan) && !PEKERJAAN.includes(parent.pekerjaan)
   return {
-    ...parent,
+    nama: parent.nama,
     pekerjaan: isCustomJob ? 'Lainnya' : parent.pekerjaan,
     pekerjaan_lainnya: isCustomJob ? parent.pekerjaan : '',
+    no_hp: parent.no_hp ?? '',
   }
 }
 
@@ -49,69 +57,44 @@ function OrangTuaSection({
   title,
   register,
   watch,
-  setValue,
   errors,
 }: {
   prefix: 'ayah' | 'ibu'
   title: string
   register: UseFormRegister<ParentFormValues>
   watch: UseFormWatch<ParentFormValues>
-  setValue: UseFormSetValue<ParentFormValues>
   errors: FieldErrors<ParentFormValues>
 }) {
   const pekerjaan = watch(`${prefix}.pekerjaan`)
-  const isTidakBekerja = pekerjaan === 'Tidak Bekerja'
   const isLainnya = pekerjaan === 'Lainnya'
   const sectionErrors = errors[prefix]
-
-  useEffect(() => {
-    if (isTidakBekerja) {
-      setValue(`${prefix}.penghasilan`, 'Tidak Berpenghasilan', { shouldValidate: false })
-    } else if (watch(`${prefix}.penghasilan`) === 'Tidak Berpenghasilan') {
-      setValue(`${prefix}.penghasilan`, '', { shouldValidate: false })
-    }
-  }, [isTidakBekerja, prefix, setValue, watch])
+  const jobOptions = prefix === 'ayah'
+    ? PEKERJAAN.filter((p) => p !== 'Ibu Rumah Tangga')
+    : PEKERJAAN
 
   return (
     <div>
       <h2 style={sectionTitleStyle}>{title}</h2>
 
       <FormField label="Nama lengkap" error={sectionErrors?.nama?.message}>
-        <input {...register(`${prefix}.nama`, { required: 'Wajib diisi' })} placeholder={`Nama ${title.toLowerCase()}`} />
-      </FormField>
-
-      <FormField label="NIK" error={sectionErrors?.nik?.message}>
         <input
-          {...register(`${prefix}.nik`, {
-            required: 'Wajib diisi',
-            pattern: { value: /^\d{16}$/, message: 'NIK harus 16 digit' },
-          })}
-          inputMode="numeric"
-          placeholder="16 digit"
-          maxLength={16}
-          style={{ fontVariantNumeric: 'tabular-nums' }}
+          {...register(`${prefix}.nama`, { required: 'Wajib diisi' })}
+          placeholder={`Nama ${title.toLowerCase()}`}
+          style={{ borderColor: sectionErrors?.nama ? 'var(--color-error)' : undefined }}
         />
       </FormField>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-        <FormField label="Pendidikan" error={sectionErrors?.pendidikan?.message}>
-          <select {...register(`${prefix}.pendidikan`, { required: 'Wajib dipilih' })}>
-            <option value="">Pilih</option>
-            {PENDIDIKAN.map((p) => (
-              <option key={p} value={p}>{p}</option>
-            ))}
-          </select>
-        </FormField>
-
-        <FormField label="Pekerjaan" error={sectionErrors?.pekerjaan?.message}>
-          <select {...register(`${prefix}.pekerjaan`, { required: 'Wajib dipilih' })}>
-            <option value="">Pilih</option>
-            {PEKERJAAN.map((p) => (
-              <option key={p} value={p}>{p}</option>
-            ))}
-          </select>
-        </FormField>
-      </div>
+      <FormField label="Pekerjaan" error={sectionErrors?.pekerjaan?.message}>
+        <select
+          {...register(`${prefix}.pekerjaan`, { required: 'Wajib dipilih' })}
+          style={{ borderColor: sectionErrors?.pekerjaan ? 'var(--color-error)' : undefined }}
+        >
+          <option value="">Pilih pekerjaan</option>
+          {jobOptions.map((p) => (
+            <option key={p} value={p}>{p}</option>
+          ))}
+        </select>
+      </FormField>
 
       {isLainnya && (
         <FormField label="Tuliskan pekerjaan" error={sectionErrors?.pekerjaan_lainnya?.message}>
@@ -119,28 +102,20 @@ function OrangTuaSection({
             {...register(`${prefix}.pekerjaan_lainnya`, {
               validate: (v) => (!isLainnya || Boolean(v?.trim()) ? true : 'Tuliskan pekerjaan orang tua'),
             })}
-            placeholder="Contoh: Ibu Rumah Tangga, Sopir, Penjahit"
+            placeholder="Contoh: Sopir, Penjahit, Pedagang"
+            style={{ borderColor: sectionErrors?.pekerjaan_lainnya ? 'var(--color-error)' : undefined }}
           />
         </FormField>
       )}
 
-      {!isTidakBekerja && (
-        <FormField label="Penghasilan per bulan" error={sectionErrors?.penghasilan?.message}>
-          <select
-            {...register(`${prefix}.penghasilan`, {
-              validate: (v) => (isTidakBekerja || Boolean(v) ? true : 'Wajib dipilih'),
-            })}
-          >
-            <option value="">Pilih</option>
-            {PENGHASILAN.map((p) => (
-              <option key={p} value={p}>{p}</option>
-            ))}
-          </select>
-        </FormField>
-      )}
-
-      <FormField label="No. HP (opsional)" error={sectionErrors?.no_hp?.message} required={false}>
-        <input {...register(`${prefix}.no_hp`)} type="tel" inputMode="numeric" placeholder="08xxxxxxxxxx" style={{ fontVariantNumeric: 'tabular-nums' }} />
+      <FormField label="No. HP / WA (opsional)" error={sectionErrors?.no_hp?.message} required={false}>
+        <input
+          {...register(`${prefix}.no_hp`)}
+          type="tel"
+          inputMode="numeric"
+          placeholder="08xxxxxxxxxx"
+          style={{ fontVariantNumeric: 'tabular-nums' }}
+        />
       </FormField>
     </div>
   )
@@ -154,11 +129,17 @@ export default function StepDataOrangTua({ onNext, onBack }: Props) {
   const showAyah = kondisi?.status_ayah === 'hidup'
   const showIbu = kondisi?.status_ibu === 'hidup'
 
-  const { register, watch, setValue, handleSubmit, formState: { errors } } = useForm<ParentFormValues>({
+  const { register, watch, handleSubmit, formState: { errors } } = useForm<ParentFormValues>({
     defaultValues: {
       ayah: hydrateParent(registration.data_orang_tua?.ayah),
       ibu: hydrateParent(registration.data_orang_tua?.ibu),
-      wali: registration.data_orang_tua?.wali,
+      wali: registration.data_orang_tua?.wali
+        ? {
+            nama: registration.data_orang_tua.wali.nama,
+            hubungan: registration.data_orang_tua.wali.hubungan,
+            no_hp: registration.data_orang_tua.wali.no_hp,
+          }
+        : undefined,
     },
   })
 
@@ -170,12 +151,9 @@ export default function StepDataOrangTua({ onNext, onBack }: Props) {
         ? (raw.ayah.pekerjaan_lainnya?.trim() || 'Lainnya')
         : raw.ayah.pekerjaan
       cleaned.ayah = {
-        nama: raw.ayah.nama,
-        nik: raw.ayah.nik,
-        pendidikan: raw.ayah.pendidikan,
+        nama: raw.ayah.nama.trim(),
         pekerjaan: job,
-        penghasilan: raw.ayah.pekerjaan === 'Tidak Bekerja' ? 'Tidak Berpenghasilan' : raw.ayah.penghasilan,
-        no_hp: raw.ayah.no_hp,
+        no_hp: raw.ayah.no_hp?.trim() || undefined,
       }
     }
 
@@ -184,17 +162,18 @@ export default function StepDataOrangTua({ onNext, onBack }: Props) {
         ? (raw.ibu.pekerjaan_lainnya?.trim() || 'Lainnya')
         : raw.ibu.pekerjaan
       cleaned.ibu = {
-        nama: raw.ibu.nama,
-        nik: raw.ibu.nik,
-        pendidikan: raw.ibu.pendidikan,
+        nama: raw.ibu.nama.trim(),
         pekerjaan: job,
-        penghasilan: raw.ibu.pekerjaan === 'Tidak Bekerja' ? 'Tidak Berpenghasilan' : raw.ibu.penghasilan,
-        no_hp: raw.ibu.no_hp,
+        no_hp: raw.ibu.no_hp?.trim() || undefined,
       }
     }
 
     if (memilikiWali && raw.wali) {
-      cleaned.wali = raw.wali
+      cleaned.wali = {
+        nama: raw.wali.nama.trim(),
+        hubungan: raw.wali.hubungan.trim(),
+        no_hp: raw.wali.no_hp.trim(),
+      }
     }
 
     updateRegistration({ data_orang_tua: cleaned })
@@ -211,7 +190,6 @@ export default function StepDataOrangTua({ onNext, onBack }: Props) {
             title="Data ayah kandung"
             register={register}
             watch={watch}
-            setValue={setValue}
             errors={errors}
           />
         </div>
@@ -224,7 +202,6 @@ export default function StepDataOrangTua({ onNext, onBack }: Props) {
             title="Data ibu kandung"
             register={register}
             watch={watch}
-            setValue={setValue}
             errors={errors}
           />
         </div>
@@ -234,25 +211,28 @@ export default function StepDataOrangTua({ onNext, onBack }: Props) {
         <div style={cardStyle}>
           <h2 style={sectionTitleStyle}>Data wali</h2>
           <FormField label="Nama wali" error={errors.wali?.nama?.message}>
-            <input {...register('wali.nama', { required: 'Wajib diisi' })} placeholder="Nama lengkap wali" />
+            <input
+              {...register('wali.nama', { required: 'Wajib diisi' })}
+              placeholder="Nama lengkap wali"
+              style={{ borderColor: errors.wali?.nama ? 'var(--color-error)' : undefined }}
+            />
           </FormField>
           <FormField label="Hubungan dengan peserta" error={errors.wali?.hubungan?.message}>
-            <input {...register('wali.hubungan', { required: 'Wajib diisi' })} placeholder="Paman, bibi, kakek, dan lainnya" />
+            <input
+              {...register('wali.hubungan', { required: 'Wajib diisi' })}
+              placeholder="Paman, bibi, kakek, dan lainnya"
+              style={{ borderColor: errors.wali?.hubungan ? 'var(--color-error)' : undefined }}
+            />
           </FormField>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-            <FormField label="NIK wali" error={errors.wali?.nik?.message}>
-              <input
-                {...register('wali.nik', { required: 'Wajib diisi', pattern: { value: /^\d{16}$/, message: 'NIK harus 16 digit' } })}
-                inputMode="numeric"
-                placeholder="16 digit"
-                maxLength={16}
-                style={{ fontVariantNumeric: 'tabular-nums' }}
-              />
-            </FormField>
-            <FormField label="No. HP wali" error={errors.wali?.no_hp?.message}>
-              <input {...register('wali.no_hp', { required: 'Wajib diisi' })} type="tel" inputMode="numeric" placeholder="08xxxxxxxxxx" style={{ fontVariantNumeric: 'tabular-nums' }} />
-            </FormField>
-          </div>
+          <FormField label="No. HP / WA wali" error={errors.wali?.no_hp?.message}>
+            <input
+              {...register('wali.no_hp', { required: 'Wajib diisi' })}
+              type="tel"
+              inputMode="numeric"
+              placeholder="08xxxxxxxxxx"
+              style={{ borderColor: errors.wali?.no_hp ? 'var(--color-error)' : undefined, fontVariantNumeric: 'tabular-nums' }}
+            />
+          </FormField>
         </div>
       )}
 

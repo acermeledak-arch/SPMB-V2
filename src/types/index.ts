@@ -44,8 +44,8 @@ export interface DataDiri {
   jenis_kelamin: 'L' | 'P'
   agama: string
   alamat: string
-  rt?: string
-  rw?: string
+  rt: string
+  rw: string
   desa: string
   kecamatan: string
   kabupaten?: string
@@ -69,24 +69,24 @@ export interface KondisiKeluarga {
 export interface DataOrangTua {
   ayah?: {
     nama: string
-    nik: string
-    pendidikan: string
+    nik?: string
+    pendidikan?: string
     pekerjaan: string
-    penghasilan: string
-    no_hp: string
+    penghasilan?: string
+    no_hp?: string
   }
   ibu?: {
     nama: string
-    nik: string
-    pendidikan: string
+    nik?: string
+    pendidikan?: string
     pekerjaan: string
-    penghasilan: string
-    no_hp: string
+    penghasilan?: string
+    no_hp?: string
   }
   wali?: {
     nama: string
     hubungan: string
-    nik: string
+    nik?: string
     no_hp: string
   }
 }

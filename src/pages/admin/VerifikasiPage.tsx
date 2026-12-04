@@ -554,11 +554,11 @@ function DetailModal({ reg, onClose, onVerify, onReject, onDelete, onDeleteDoc, 
                     <SectionLabel label="Data ayah" />
                     <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '4px 12px' }}>
                       <InfoRow label="Nama" value={ortu.ayah.nama} />
-                      <InfoRow label="NIK" value={ortu.ayah.nik} />
-                      <InfoRow label="Pendidikan" value={ortu.ayah.pendidikan} />
+                      {ortu.ayah.nik && <InfoRow label="NIK" value={ortu.ayah.nik} />}
+                      {ortu.ayah.pendidikan && <InfoRow label="Pendidikan" value={ortu.ayah.pendidikan} />}
                       <InfoRow label="Pekerjaan" value={ortu.ayah.pekerjaan} />
-                      <InfoRow label="Penghasilan" value={ortu.ayah.penghasilan} />
-                      <InfoRow label="No. HP" value={ortu.ayah.no_hp} />
+                      {ortu.ayah.penghasilan && <InfoRow label="Penghasilan" value={ortu.ayah.penghasilan} />}
+                      <InfoRow label="No. HP / WA" value={ortu.ayah.no_hp} />
                     </div>
                   </>
                 )}
@@ -568,11 +568,11 @@ function DetailModal({ reg, onClose, onVerify, onReject, onDelete, onDeleteDoc, 
                     <SectionLabel label="Data ibu" />
                     <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '4px 12px' }}>
                       <InfoRow label="Nama" value={ortu.ibu.nama} />
-                      <InfoRow label="NIK" value={ortu.ibu.nik} />
-                      <InfoRow label="Pendidikan" value={ortu.ibu.pendidikan} />
+                      {ortu.ibu.nik && <InfoRow label="NIK" value={ortu.ibu.nik} />}
+                      {ortu.ibu.pendidikan && <InfoRow label="Pendidikan" value={ortu.ibu.pendidikan} />}
                       <InfoRow label="Pekerjaan" value={ortu.ibu.pekerjaan} />
-                      <InfoRow label="Penghasilan" value={ortu.ibu.penghasilan} />
-                      <InfoRow label="No. HP" value={ortu.ibu.no_hp} />
+                      {ortu.ibu.penghasilan && <InfoRow label="Penghasilan" value={ortu.ibu.penghasilan} />}
+                      <InfoRow label="No. HP / WA" value={ortu.ibu.no_hp} />
                     </div>
                   </>
                 )}
@@ -583,8 +583,8 @@ function DetailModal({ reg, onClose, onVerify, onReject, onDelete, onDeleteDoc, 
                     <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '4px 12px' }}>
                       <InfoRow label="Nama" value={ortu.wali.nama} />
                       <InfoRow label="Hubungan" value={ortu.wali.hubungan} />
-                      <InfoRow label="NIK" value={ortu.wali.nik} />
-                      <InfoRow label="No. HP" value={ortu.wali.no_hp} />
+                      {ortu.wali.nik && <InfoRow label="NIK" value={ortu.wali.nik} />}
+                      <InfoRow label="No. HP / WA" value={ortu.wali.no_hp} />
                     </div>
                   </>
                 )}

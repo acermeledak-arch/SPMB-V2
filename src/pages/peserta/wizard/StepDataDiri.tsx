@@ -64,8 +64,8 @@ export default function StepDataDiri({ onNext }: Props) {
       jenis_kelamin: data.jenis_kelamin,
       agama: data.agama,
       alamat: data.alamat,
-      rt: data.rt?.trim() || undefined,
-      rw: data.rw?.trim() || undefined,
+      rt: data.rt?.trim() || '000',
+      rw: data.rw?.trim() || '000',
       kecamatan: data.kecamatan,
       desa: data.desa,
       asal_sekolah: data.asal_sekolah,
@@ -177,13 +177,16 @@ export default function StepDataDiri({ onNext }: Props) {
         </FormField>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-          <FormField label="RT (opsional)" required={false} error={errors.rt?.message}>
-            <input {...register('rt')} inputMode="numeric" placeholder="001" maxLength={3} />
+          <FormField label="RT" error={errors.rt?.message}>
+            <input {...register('rt')} inputMode="numeric" placeholder="000" maxLength={3} style={{ fontVariantNumeric: 'tabular-nums' }} />
           </FormField>
-          <FormField label="RW (opsional)" required={false} error={errors.rw?.message}>
-            <input {...register('rw')} inputMode="numeric" placeholder="001" maxLength={3} />
+          <FormField label="RW" error={errors.rw?.message}>
+            <input {...register('rw')} inputMode="numeric" placeholder="000" maxLength={3} style={{ fontVariantNumeric: 'tabular-nums' }} />
           </FormField>
         </div>
+        <p style={{ fontSize: '0.75rem', color: '#64748b', marginTop: -10, marginBottom: 16, lineHeight: 1.4 }}>
+          Kosongkan RT atau RW jika tidak ada, sistem akan otomatis mengisi 000.
+        </p>
 
         <FormField label="Kecamatan (Kab. Tanah Bumbu)" error={errors.kecamatan?.message}>
           <select
