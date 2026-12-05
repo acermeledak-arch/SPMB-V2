@@ -60,7 +60,7 @@ const STATE_CONFIG: Record<SystemState, { label: string; color: string; bg: stri
 // ─── Shortcut Cards ───────────────────────────────────────────────────────────
 
 const shortcuts = [
-  { to: '/admin/verifikasi', icon: ShieldCheck, label: 'Verifikasi' },
+  { to: '/admin/verifikasi', icon: ShieldCheck, label: 'Pendaftar' },
   { to: '/admin/dokumen', icon: FileUp, label: 'Dokumen' },
   { to: '/admin/antrian', icon: Users2, label: 'Antrian' },
   { to: '/admin/pengumuman', icon: Megaphone, label: 'Pengumuman' },

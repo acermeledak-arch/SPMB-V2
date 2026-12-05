@@ -584,6 +584,98 @@ END;
 $$;
 
 
+-- 9g. Input pendaftaran manual / offline oleh panitia (tetap memakai sequence SPMB-001, tidak terblokir status tutup)
+CREATE OR REPLACE FUNCTION public.admin_create_registration(
+  p_academic_year    TEXT,
+  p_data_diri        JSONB,
+  p_kondisi_keluarga JSONB DEFAULT NULL,
+  p_data_orang_tua   JSONB DEFAULT NULL,
+  p_jalur_data       JSONB DEFAULT NULL,
+  p_status           TEXT  DEFAULT 'submitted'
+)
+RETURNS JSON
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_seq         BIGINT;
+  v_nomor       TEXT;
+  v_nama        TEXT;
+  v_nisn        TEXT;
+  v_no_hp       TEXT;
+  v_status      TEXT;
+  v_reg_id      UUID;
+  v_existing_no TEXT;
+BEGIN
+  v_nama  := trim(COALESCE(p_data_diri ->> 'nama_lengkap', ''));
+  v_nisn  := regexp_replace(COALESCE(p_data_diri ->> 'nisn', ''), '\D', '', 'g');
+  v_no_hp := public.normalize_local_phone(p_data_diri ->> 'no_hp');
+  v_status := CASE WHEN p_status = 'verified' THEN 'verified' ELSE 'submitted' END;
+
+  IF v_nama = '' OR v_nisn = '' OR v_no_hp = '' THEN
+    RETURN json_build_object('success', false, 'error', 'Nama lengkap, NISN, dan No. HP wajib diisi.');
+  END IF;
+
+  SELECT registration_number INTO v_existing_no
+  FROM public.registrations
+  WHERE nisn = v_nisn AND academic_year = COALESCE(p_academic_year, '2027/2028')
+  LIMIT 1;
+
+  IF v_existing_no IS NOT NULL THEN
+    RETURN json_build_object(
+      'success', false,
+      'error', 'NISN ' || v_nisn || ' sudah terdaftar dengan nomor ' || v_existing_no || '.'
+    );
+  END IF;
+
+  v_seq   := nextval('public.registration_seq');
+  v_nomor := 'SPMB-' || CASE
+    WHEN v_seq < 1000 THEN lpad(v_seq::TEXT, 3, '0')
+    ELSE v_seq::TEXT
+  END;
+
+  INSERT INTO public.registrations (
+    academic_year,
+    registration_number,
+    nama_lengkap,
+    nisn,
+    no_hp,
+    status,
+    data_diri,
+    kondisi_keluarga,
+    data_orang_tua,
+    jalur_data,
+    submitted_at,
+    verified_at,
+    verified_by
+  )
+  VALUES (
+    COALESCE(p_academic_year, '2027/2028'),
+    v_nomor,
+    v_nama,
+    v_nisn,
+    v_no_hp,
+    v_status,
+    p_data_diri,
+    p_kondisi_keluarga,
+    p_data_orang_tua,
+    p_jalur_data,
+    NOW(),
+    CASE WHEN v_status = 'verified' THEN NOW() ELSE NULL END,
+    CASE WHEN v_status = 'verified' THEN 'admin' ELSE NULL END
+  )
+  RETURNING id INTO v_reg_id;
+
+  RETURN json_build_object(
+    'success', true,
+    'id', v_reg_id,
+    'registration_number', v_nomor
+  );
+END;
+$$;
+
+
 -- Grant akses RPC & tabel operasional ke client (anon & authenticated)
 -- (Tabel admin_config sengaja TIDAK diberi GRANT agar PIN hanya bisa dicek lewat RPC)
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
@@ -604,6 +696,7 @@ GRANT EXECUTE ON FUNCTION public.change_admin_pin(TEXT, TEXT) TO anon, authentic
 GRANT EXECUTE ON FUNCTION public.submit_registration(TEXT, JSONB, JSONB, JSONB, JSONB, JSONB) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.lookup_registration_status(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.reset_registration_counter(TEXT, INT, BOOLEAN) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.admin_create_registration(TEXT, JSONB, JSONB, JSONB, JSONB, TEXT) TO anon, authenticated;
 
 
 -- ══════════════════════════════════════════════════════════════

@@ -4,14 +4,18 @@ import {
   ShieldCheck, Search, X, CheckCircle, XCircle,
   FileText, User, ChevronRight, ExternalLink, RefreshCw,
   AlertCircle, Clock, CheckCheck, MapPin, Trophy, Heart, ArrowLeftRight,
-  SlidersHorizontal, Trash2, ScanLine, Upload, Loader2, FolderUp
+  SlidersHorizontal, Trash2, ScanLine, Upload, Loader2, FolderUp,
+  Pencil, UserPlus, Printer, RotateCcw, ArrowUpDown
 } from 'lucide-react'
+import { useSystemStore } from '@/store'
 import { useRegistrations } from '@/hooks/useAdminData'
 import { useDocumentTypes, getDocLabel } from '@/hooks/useDocumentTypes'
 import { compressImage } from '@/lib/utils'
 import { uploadToGDrive } from '@/lib/gas'
+import { printBuktiPendaftaran } from '@/lib/printBuktiPendaftaran'
 import DocumentScannerModal from '@/components/DocumentScannerModal'
 import BulkDocUploadModal from '@/components/admin/BulkDocUploadModal'
+import AdminRegistrationFormModal, { type AdminRegistrationSubmitPayload } from '@/components/admin/AdminRegistrationFormModal'
 import type { Registration, RegistrationStatus, JalurPendaftaran } from '@/types'
 
 const GAS_URL = (import.meta.env.VITE_GAS_UPLOAD_URL as string | undefined)?.trim() ?? ''
@@ -36,6 +40,47 @@ const JALUR_CONFIG = {
 
 type FilterStatus = 'all' | RegistrationStatus
 type FilterJalur  = 'all' | 'domisili' | 'prestasi' | 'afirmasi' | 'mutasi'
+type SortOption   = 'newest' | 'reg_asc' | 'jarak_asc' | 'skhu_desc' | 'tka_desc'
+
+const SORT_LABELS: Record<SortOption, string> = {
+  newest: 'Terbaru',
+  reg_asc: 'No. Pendaftaran (SPMB-001)',
+  jarak_asc: 'Jarak Terdekat',
+  skhu_desc: 'Nilai SKHU Tertinggi',
+  tka_desc: 'Nilai TKA Tertinggi',
+}
+
+function parseRegNumberSeq(regNo?: string): number {
+  const m = /(\d+)$/.exec((regNo ?? '').trim())
+  return m ? Number.parseInt(m[1], 10) : Number.MAX_SAFE_INTEGER
+}
+
+function parseDistanceMeters(reg: Registration): number | null {
+  const jd = reg.jalur_data
+  if (!jd) return null
+  if (typeof jd.jarak_meter === 'number' && Number.isFinite(jd.jarak_meter)) return jd.jarak_meter
+  const raw = (jd.jarak_rumah_ke_sekolah ?? '').trim().toLowerCase().replace(',', '.')
+  if (!raw) return null
+  const numMatch = /(\d+(\.\d+)?)/.exec(raw)
+  if (!numMatch) return null
+  const val = Number.parseFloat(numMatch[1])
+  if (!Number.isFinite(val)) return null
+  if (raw.includes('km')) return Math.round(val * 1000)
+  return Math.round(val)
+}
+
+function parseScoreNum(raw?: string): number | null {
+  if (!raw) return null
+  const n = Number.parseFloat(raw.trim().replace(',', '.'))
+  return Number.isFinite(n) ? n : null
+}
+
+function getTkaAverage(reg: Registration): number | null {
+  const mtk = parseScoreNum(reg.data_diri?.nilai_tka_mtk)
+  const bindo = parseScoreNum(reg.data_diri?.nilai_tka_bindo)
+  if (mtk !== null && bindo !== null) return (mtk + bindo) / 2
+  return mtk ?? bindo
+}
 
 // ─── Toast ────────────────────────────────────────────────────────────────────
 
@@ -254,11 +299,15 @@ function InfoRow({ label, value }: { label: string; value?: string | null }) {
 
 type DetailTab = 'data' | 'keluarga' | 'jalur' | 'dokumen'
 
-function DetailModal({ reg, onClose, onVerify, onReject, onDelete, onDeleteDoc, onUploadDoc, onUploadBatchItem, onBatchFinished, uploadingDocType, saving }: {
+function DetailModal({ reg, initialTab = 'data', onClose, onEdit, onPrint, onVerify, onReject, onRevertStatus, onDelete, onDeleteDoc, onUploadDoc, onUploadBatchItem, onBatchFinished, uploadingDocType, saving }: {
   reg: Registration
+  initialTab?: DetailTab
   onClose: () => void
+  onEdit: () => void
+  onPrint: () => void
   onVerify: () => void
   onReject: (reason: string) => void
+  onRevertStatus: () => void
   onDelete: () => void
   onDeleteDoc: (docId: string, fileId?: string) => void
   onUploadDoc: (docType: string, file: File, oldFileId?: string) => Promise<void>
@@ -267,7 +316,7 @@ function DetailModal({ reg, onClose, onVerify, onReject, onDelete, onDeleteDoc, 
   uploadingDocType: string | null
   saving: boolean
 }) {
-  const [activeTab, setActiveTab] = useState<DetailTab>('data')
+  const [activeTab, setActiveTab] = useState<DetailTab>(initialTab)
   const [rejectMode, setRejectMode] = useState(false)
   const [reason, setReason] = useState('')
   const [deleteConfirm, setDeleteConfirm] = useState(false)
@@ -390,24 +439,70 @@ function DetailModal({ reg, onClose, onVerify, onReject, onDelete, onDeleteDoc, 
                   {reg.registration_number ?? 'Nomor registrasi belum tersedia'} · {dd?.asal_sekolah ?? '—'}
                 </p>
               </div>
-              <button
-                onClick={onClose}
-                aria-label="Tutup detail"
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: '#f8fafc',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: 'pointer',
-                  border: '1px solid #e2e8f0',
-                  flexShrink: 0,
-                }}
-              >
-                <X size={16} strokeWidth={1.75} style={{ color: '#475569' }} />
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  onClick={onPrint}
+                  title="Cetak bukti pendaftaran"
+                  style={{
+                    height: 32,
+                    padding: '0 10px',
+                    borderRadius: 8,
+                    background: '#f8fafc',
+                    color: '#334155',
+                    border: '1px solid #cbd5e1',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Printer size={13} strokeWidth={1.75} />
+                  Cetak
+                </button>
+                <button
+                  type="button"
+                  onClick={onEdit}
+                  title="Edit data peserta"
+                  style={{
+                    height: 32,
+                    padding: '0 10px',
+                    borderRadius: 8,
+                    background: '#eff6ff',
+                    color: '#1a56db',
+                    border: '1px solid #bfdbfe',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Pencil size={13} strokeWidth={1.75} />
+                  Edit
+                </button>
+                <button
+                  onClick={onClose}
+                  aria-label="Tutup detail"
+                  style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: 8,
+                    background: '#f8fafc',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    border: '1px solid #e2e8f0',
+                    flexShrink: 0,
+                  }}
+                >
+                  <X size={16} strokeWidth={1.75} style={{ color: '#475569' }} />
+                </button>
+              </div>
             </div>
 
             {/* Badges */}
@@ -613,6 +708,7 @@ function DetailModal({ reg, onClose, onVerify, onReject, onDelete, onDeleteDoc, 
                     {jalur.jalur === 'prestasi' && (
                       <>
                         <InfoRow label="Jenis prestasi" value={jalur.jenis_prestasi} />
+                        {jalur.peringkat_prestasi && <InfoRow label="Peringkat" value={jalur.peringkat_prestasi} />}
                         <InfoRow label="Tingkat" value={jalur.tingkat_prestasi} />
                       </>
                     )}
@@ -1357,6 +1453,60 @@ function DetailModal({ reg, onClose, onVerify, onReject, onDelete, onDeleteDoc, 
               </div>
             )}
 
+            {/* Actions — Kembalikan Status / Verifikasi Ulang (untuk verified atau rejected) */}
+            {(reg.status === 'verified' || reg.status === 'rejected') && (
+              <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+                <button
+                  type="button"
+                  onClick={onRevertStatus}
+                  disabled={saving}
+                  style={{
+                    flex: 1,
+                    padding: '11px 12px',
+                    borderRadius: 10,
+                    border: '1px solid #fde68a',
+                    background: '#fffbeb',
+                    fontWeight: 600,
+                    fontSize: '0.8125rem',
+                    color: '#b45309',
+                    cursor: saving ? 'not-allowed' : 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <RotateCcw size={15} strokeWidth={1.75} />
+                  {reg.status === 'verified' ? 'Batalkan verifikasi' : 'Kembalikan ke Menunggu'}
+                </button>
+                {reg.status === 'rejected' && (
+                  <button
+                    type="button"
+                    onClick={onVerify}
+                    disabled={saving}
+                    style={{
+                      flex: 1,
+                      padding: '11px 12px',
+                      borderRadius: 10,
+                      border: 'none',
+                      background: '#15803d',
+                      fontWeight: 600,
+                      fontSize: '0.8125rem',
+                      color: '#ffffff',
+                      cursor: saving ? 'not-allowed' : 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 6,
+                    }}
+                  >
+                    <CheckCircle size={15} strokeWidth={1.75} />
+                    Verifikasi sekarang
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Hapus Data Pendaftar */}
             <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: 12 }}>
               {!deleteConfirm ? (
@@ -1606,12 +1756,22 @@ function FilterSheet({ filterStatus, filterJalur, onStatus, onJalur, onClose }: 
 // ─── Main ─────────────────────────────────────────────────────────────────────
 
 export default function VerifikasiPage() {
-  const { registrations, loading, error, refresh, verifyRegistration, rejectRegistration, deleteRegistration, deleteDocument, upsertDocument } = useRegistrations()
+  const { academicYear } = useSystemStore()
+  const {
+    registrations, loading, error, refresh,
+    verifyRegistration, rejectRegistration, resetStatusToSubmitted, deleteRegistration,
+    deleteDocument, upsertDocument,
+    updateRegistrationData, createManualRegistration,
+  } = useRegistrations()
+  const { allTypes: allDocTypes } = useDocumentTypes()
 
   const [search, setSearch] = useState('')
-  const [filterStatus, setFilterStatus] = useState<FilterStatus>('submitted')
+  const [filterStatus, setFilterStatus] = useState<FilterStatus>('all')
   const [filterJalur, setFilterJalur] = useState<FilterJalur>('all')
+  const [sortBy, setSortBy] = useState<SortOption>('newest')
   const [selected, setSelected] = useState<Registration | null>(null)
+  const [detailInitialTab, setDetailInitialTab] = useState<DetailTab>('data')
+  const [formModalMode, setFormModalMode] = useState<'create' | 'edit' | null>(null)
   const [showFilter, setShowFilter] = useState(false)
   const [saving, setSaving] = useState(false)
   const [uploadingDocType, setUploadingDocType] = useState<string | null>(null)
@@ -1622,19 +1782,60 @@ export default function VerifikasiPage() {
     setTimeout(() => setToast(null), 3000)
   }
 
-  const filtered = useMemo(() => registrations.filter((r) => {
+  const statusCounts = useMemo(() => ({
+    all: registrations.length,
+    submitted: registrations.filter((r) => r.status === 'submitted').length,
+    verified: registrations.filter((r) => r.status === 'verified').length,
+    rejected: registrations.filter((r) => r.status === 'rejected').length,
+  }), [registrations])
+
+  const filtered = useMemo(() => {
     const q = search.toLowerCase()
-    const matchSearch = !q
-      || (r.data_diri?.nama_lengkap?.toLowerCase() ?? '').includes(q)
-      || (r.registration_number?.toLowerCase() ?? '').includes(q)
-      || (r.data_diri?.nisn ?? '').includes(q)
-    const matchStatus = filterStatus === 'all' || r.status === filterStatus
-    const matchJalur  = filterJalur === 'all' || r.jalur_data?.jalur === filterJalur
-    return matchSearch && matchStatus && matchJalur
-  }), [registrations, search, filterStatus, filterJalur])
+    const list = registrations.filter((r) => {
+      const matchSearch = !q
+        || (r.data_diri?.nama_lengkap?.toLowerCase() ?? '').includes(q)
+        || (r.registration_number?.toLowerCase() ?? '').includes(q)
+        || (r.data_diri?.nisn ?? '').includes(q)
+      const matchStatus = filterStatus === 'all' || r.status === filterStatus
+      const matchJalur  = filterJalur === 'all' || r.jalur_data?.jalur === filterJalur
+      return matchSearch && matchStatus && matchJalur
+    })
+
+    return [...list].sort((a, b) => {
+      if (sortBy === 'reg_asc') {
+        return parseRegNumberSeq(a.registration_number) - parseRegNumberSeq(b.registration_number)
+      }
+      if (sortBy === 'jarak_asc') {
+        const da = parseDistanceMeters(a)
+        const db = parseDistanceMeters(b)
+        if (da === null && db === null) return 0
+        if (da === null) return 1
+        if (db === null) return -1
+        return da - db
+      }
+      if (sortBy === 'skhu_desc') {
+        const sa = parseScoreNum(a.data_diri?.nilai_rata_skhu)
+        const sb = parseScoreNum(b.data_diri?.nilai_rata_skhu)
+        if (sa === null && sb === null) return 0
+        if (sa === null) return 1
+        if (sb === null) return -1
+        return sb - sa
+      }
+      if (sortBy === 'tka_desc') {
+        const ta = getTkaAverage(a)
+        const tb = getTkaAverage(b)
+        if (ta === null && tb === null) return 0
+        if (ta === null) return 1
+        if (tb === null) return -1
+        return tb - ta
+      }
+      // newest
+      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    })
+  }, [registrations, search, filterStatus, filterJalur, sortBy])
 
   const activeFilters = (filterStatus !== 'all' ? 1 : 0) + (filterJalur !== 'all' ? 1 : 0)
-  const pendingCount = registrations.filter((r) => r.status === 'submitted').length
+  const pendingCount = statusCounts.submitted
 
   const handleVerify = async () => {
     if (!selected) return
@@ -1652,6 +1853,30 @@ export default function VerifikasiPage() {
     setSaving(false)
     if (!err) { showToast('Berkas ditolak', 'success'); setSelected(null) }
     else showToast('Gagal: ' + err, 'error')
+  }
+
+  const handleRevertStatus = async () => {
+    if (!selected) return
+    setSaving(true)
+    const { error: err } = await resetStatusToSubmitted(selected.id)
+    setSaving(false)
+    if (!err) {
+      showToast('Status dikembalikan ke Menunggu verifikasi', 'success')
+      setSelected((prev) => prev
+        ? { ...prev, status: 'submitted', verified_at: undefined, verified_by: undefined, rejection_reason: undefined }
+        : null
+      )
+    } else {
+      showToast('Gagal mengubah status: ' + err, 'error')
+    }
+  }
+
+  const handlePrintBukti = () => {
+    if (!selected) return
+    const res = printBuktiPendaftaran(selected, allDocTypes)
+    if (!res.ok && res.error) {
+      showToast(res.error, 'error')
+    }
   }
 
   const handleDelete = async () => {
@@ -1782,6 +2007,58 @@ export default function VerifikasiPage() {
     }
   }
 
+  const handleFormSubmit = async (payload: AdminRegistrationSubmitPayload) => {
+    if (formModalMode === 'edit' && selected) {
+      setSaving(true)
+      const { data: updated, error: err } = await updateRegistrationData(
+        selected.id,
+        selected.academic_year || academicYear,
+        {
+          data_diri: payload.data_diri,
+          kondisi_keluarga: payload.kondisi_keluarga,
+          data_orang_tua: payload.data_orang_tua,
+          jalur_data: payload.jalur_data,
+        }
+      )
+      setSaving(false)
+      if (err || !updated) {
+        showToast('Gagal menyimpan perubahan: ' + (err ?? 'Error tidak diketahui'), 'error')
+        return
+      }
+      setSelected(updated)
+      setFormModalMode(null)
+      showToast('Data peserta berhasil diperbarui', 'success')
+      return
+    }
+
+    if (formModalMode === 'create') {
+      setSaving(true)
+      const { data: created, registration_number, error: err } = await createManualRegistration({
+        academic_year: academicYear,
+        data_diri: payload.data_diri,
+        kondisi_keluarga: payload.kondisi_keluarga,
+        data_orang_tua: payload.data_orang_tua,
+        jalur_data: payload.jalur_data,
+        initial_status: payload.initial_status,
+      })
+      setSaving(false)
+      if (err) {
+        showToast('Gagal menyimpan pendaftar manual: ' + err, 'error')
+        return
+      }
+      setFormModalMode(null)
+      showToast(
+        `Pendaftar manual berhasil disimpan (${registration_number ?? 'SPMB'})`,
+        'success'
+      )
+      // Langsung buka detail pendaftar baru pada tab Dokumen agar panitia bisa langsung scan/unggah berkas fisiknya
+      if (created) {
+        setDetailInitialTab('dokumen')
+        setSelected(created)
+      }
+    }
+  }
+
   return (
     <div style={{ minHeight: '100dvh', background: '#f8fafc' }}>
       {/* Institutional Header */}
@@ -1802,33 +2079,55 @@ export default function VerifikasiPage() {
               Panel Panitia
             </p>
             <h1 style={{ color: '#ffffff', fontSize: '1.25rem', fontWeight: 700, letterSpacing: '-0.02em', marginTop: 4 }}>
-              Verifikasi berkas
+              Data pendaftar
             </h1>
-            {pendingCount > 0 && (
-              <p style={{ color: 'rgba(255,255,255,0.85)', fontSize: '0.8125rem', marginTop: 4, fontVariantNumeric: 'tabular-nums' }}>
-                {pendingCount} pendaftar menunggu verifikasi
-              </p>
-            )}
+            <p style={{ color: 'rgba(255,255,255,0.85)', fontSize: '0.8125rem', marginTop: 4, fontVariantNumeric: 'tabular-nums' }}>
+              {registrations.length} pendaftar{pendingCount > 0 ? ` · ${pendingCount} menunggu verifikasi` : ''}
+            </p>
           </div>
-          <button
-            onClick={refresh}
-            title="Muat ulang data"
-            style={{
-              width: 36,
-              height: 36,
-              borderRadius: 8,
-              background: 'rgba(255,255,255,0.14)',
-              border: '1px solid rgba(255,255,255,0.22)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#ffffff',
-              cursor: 'pointer',
-              flexShrink: 0,
-            }}
-          >
-            <RefreshCw size={16} strokeWidth={1.75} style={{ animation: loading ? 'spin 1s linear infinite' : 'none' }} />
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+            <button
+              type="button"
+              onClick={() => setFormModalMode('create')}
+              style={{
+                height: 36,
+                padding: '0 12px',
+                borderRadius: 8,
+                background: '#ffffff',
+                border: 'none',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                color: '#1e40af',
+                fontSize: '0.8125rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+                boxShadow: '0 1px 2px rgba(15, 23, 42, 0.12)',
+              }}
+            >
+              <UserPlus size={15} strokeWidth={2} />
+              Input manual
+            </button>
+            <button
+              onClick={refresh}
+              title="Muat ulang data"
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 8,
+                background: 'rgba(255,255,255,0.14)',
+                border: '1px solid rgba(255,255,255,0.22)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: '#ffffff',
+                cursor: 'pointer',
+                flexShrink: 0,
+              }}
+            >
+              <RefreshCw size={16} strokeWidth={1.75} style={{ animation: loading ? 'spin 1s linear infinite' : 'none' }} />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -1938,65 +2237,134 @@ export default function VerifikasiPage() {
           </button>
         </div>
 
-        {/* Active filter chips */}
-        {(filterStatus !== 'all' || filterJalur !== 'all') && (
-          <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-            {filterStatus !== 'all' && (
-              <div
+        {/* Quick Status Filter Pills */}
+        <div
+          style={{
+            display: 'flex',
+            gap: 6,
+            overflowX: 'auto',
+            paddingBottom: 4,
+            marginBottom: 10,
+            scrollbarWidth: 'none',
+          }}
+        >
+          {(
+            [
+              { key: 'all', label: 'Semua', count: statusCounts.all },
+              { key: 'submitted', label: 'Menunggu', count: statusCounts.submitted },
+              { key: 'verified', label: 'Terverifikasi', count: statusCounts.verified },
+              { key: 'rejected', label: 'Ditolak', count: statusCounts.rejected },
+            ] as const
+          ).map((pill) => {
+            const active = filterStatus === pill.key
+            return (
+              <button
+                key={pill.key}
+                type="button"
+                onClick={() => setFilterStatus(pill.key)}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: 6,
-                  fontSize: '0.75rem',
-                  fontWeight: 600,
-                  color: '#1a56db',
-                  background: '#eff6ff',
-                  padding: '4px 10px',
+                  padding: '6px 12px',
                   borderRadius: 999,
-                  border: '1px solid #bfdbfe',
+                  fontSize: '0.78125rem',
+                  fontWeight: 600,
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
+                  cursor: 'pointer',
+                  border: `1px solid ${active ? '#1a56db' : '#cbd5e1'}`,
+                  background: active ? '#1a56db' : '#ffffff',
+                  color: active ? '#ffffff' : '#334155',
+                  fontVariantNumeric: 'tabular-nums',
                 }}
               >
-                {STATUS_CONFIG[filterStatus as RegistrationStatus]?.label}
-                <button
-                  onClick={() => setFilterStatus('all')}
-                  aria-label="Hapus filter status"
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, display: 'flex' }}
+                {pill.label}
+                <span
+                  style={{
+                    fontSize: '0.6875rem',
+                    fontWeight: 700,
+                    padding: '1px 6px',
+                    borderRadius: 999,
+                    background: active ? 'rgba(255,255,255,0.22)' : '#f1f5f9',
+                    color: active ? '#ffffff' : '#475569',
+                  }}
                 >
-                  <X size={12} strokeWidth={2} style={{ color: '#1a56db' }} />
-                </button>
-              </div>
-            )}
-            {filterJalur !== 'all' && (
-              <div
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  fontSize: '0.75rem',
-                  fontWeight: 600,
-                  color: '#1e40af',
-                  background: '#eff6ff',
-                  padding: '4px 10px',
-                  borderRadius: 999,
-                  border: '1px solid #bfdbfe',
-                }}
+                  {pill.count}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+
+        {/* Active jalur chip + Count & Smart Sort bar */}
+        {filterJalur !== 'all' && (
+          <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                color: '#1e40af',
+                background: '#eff6ff',
+                padding: '4px 10px',
+                borderRadius: 999,
+                border: '1px solid #bfdbfe',
+              }}
+            >
+              Jalur {JALUR_CONFIG[filterJalur].label}
+              <button
+                onClick={() => setFilterJalur('all')}
+                aria-label="Hapus filter jalur"
+                style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, display: 'flex' }}
               >
-                Jalur {JALUR_CONFIG[filterJalur].label}
-                <button
-                  onClick={() => setFilterJalur('all')}
-                  aria-label="Hapus filter jalur"
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, display: 'flex' }}
-                >
-                  <X size={12} strokeWidth={2} style={{ color: '#1e40af' }} />
-                </button>
-              </div>
-            )}
+                <X size={12} strokeWidth={2} style={{ color: '#1e40af' }} />
+              </button>
+            </div>
           </div>
         )}
 
-        <p style={{ fontSize: '0.8125rem', color: '#64748b', marginBottom: 12, fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
-          {loading ? 'Memuat daftar pendaftar...' : `${filtered.length} pendaftar ditemukan`}
-        </p>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            marginBottom: 12,
+            flexWrap: 'wrap',
+          }}
+        >
+          <p style={{ fontSize: '0.8125rem', color: '#64748b', fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
+            {loading ? 'Memuat daftar pendaftar...' : `${filtered.length} pendaftar ditemukan`}
+          </p>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <ArrowUpDown size={14} strokeWidth={1.75} color="#64748b" />
+            <select
+              aria-label="Urutkan pendaftar"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortOption)}
+              style={{
+                width: 'auto',
+                padding: '6px 32px 6px 10px',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                color: '#334155',
+                borderRadius: 8,
+                border: '1px solid #cbd5e1',
+                backgroundColor: '#ffffff',
+                backgroundPosition: 'right 8px center',
+              }}
+            >
+              {(Object.keys(SORT_LABELS) as SortOption[]).map((key) => (
+                <option key={key} value={key}>
+                  Urut: {SORT_LABELS[key]}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
 
         {/* List */}
         {loading ? (
@@ -2027,6 +2395,14 @@ export default function VerifikasiPage() {
               const sc = STATUS_CONFIG[reg.status]
               const jalurKey = reg.jalur_data?.jalur as keyof typeof JALUR_CONFIG | undefined
               const jc = jalurKey ? JALUR_CONFIG[jalurKey] : null
+              const uploadedCount = reg.dokumen?.length ?? 0
+              const requiredForJalur = allDocTypes.filter(
+                (t) => t.is_active && t.is_required && (!jalurKey || t.jalur_allowed.includes(jalurKey))
+              )
+              const uploadedCodes = new Set((reg.dokumen ?? []).map((d) => d.type))
+              const requiredDoneCount = requiredForJalur.filter((t) => uploadedCodes.has(t.code)).length
+              const allRequiredDone = requiredForJalur.length > 0 && requiredDoneCount >= requiredForJalur.length
+              const tkaAvg = getTkaAverage(reg)
               return (
                 <button
                   key={reg.id}
@@ -2114,6 +2490,70 @@ export default function VerifikasiPage() {
                             {jc.label}
                           </span>
                         )}
+                        <span
+                          style={{
+                            fontSize: '0.75rem',
+                            fontWeight: 500,
+                            color: allRequiredDone ? '#15803d' : '#475569',
+                            background: allRequiredDone ? '#f0fdf4' : '#f8fafc',
+                            border: `1px solid ${allRequiredDone ? '#bbf7d0' : '#e2e8f0'}`,
+                            padding: '1px 8px',
+                            borderRadius: 999,
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {requiredForJalur.length > 0
+                            ? `Berkas ${uploadedCount}/${requiredForJalur.length}`
+                            : `${uploadedCount} berkas`}
+                        </span>
+                        {sortBy === 'jarak_asc' && reg.jalur_data?.jarak_rumah_ke_sekolah && (
+                          <span
+                            style={{
+                              fontSize: '0.75rem',
+                              fontWeight: 600,
+                              color: '#0369a1',
+                              background: '#f0f9ff',
+                              border: '1px solid #bae6fd',
+                              padding: '1px 8px',
+                              borderRadius: 999,
+                              fontVariantNumeric: 'tabular-nums',
+                            }}
+                          >
+                            {reg.jalur_data.jarak_rumah_ke_sekolah}
+                          </span>
+                        )}
+                        {sortBy === 'skhu_desc' && reg.data_diri?.nilai_rata_skhu && (
+                          <span
+                            style={{
+                              fontSize: '0.75rem',
+                              fontWeight: 600,
+                              color: '#0369a1',
+                              background: '#f0f9ff',
+                              border: '1px solid #bae6fd',
+                              padding: '1px 8px',
+                              borderRadius: 999,
+                              fontVariantNumeric: 'tabular-nums',
+                            }}
+                          >
+                            SKHU {reg.data_diri.nilai_rata_skhu}
+                          </span>
+                        )}
+                        {sortBy === 'tka_desc' && tkaAvg !== null && (
+                          <span
+                            style={{
+                              fontSize: '0.75rem',
+                              fontWeight: 600,
+                              color: '#0369a1',
+                              background: '#f0f9ff',
+                              border: '1px solid #bae6fd',
+                              padding: '1px 8px',
+                              borderRadius: 999,
+                              fontVariantNumeric: 'tabular-nums',
+                            }}
+                          >
+                            TKA {tkaAvg.toFixed(1)}
+                          </span>
+                        )}
                       </div>
                     </div>
                     <ChevronRight size={16} strokeWidth={1.75} style={{ color: '#94a3b8', flexShrink: 0 }} />
@@ -2142,10 +2582,15 @@ export default function VerifikasiPage() {
       <AnimatePresence>
         {selected && (
           <DetailModal
+            key={`${selected.id}-${detailInitialTab}`}
             reg={selected}
-            onClose={() => setSelected(null)}
+            initialTab={detailInitialTab}
+            onClose={() => { setSelected(null); setDetailInitialTab('data') }}
+            onEdit={() => setFormModalMode('edit')}
+            onPrint={handlePrintBukti}
             onVerify={handleVerify}
             onReject={handleReject}
+            onRevertStatus={handleRevertStatus}
             onDelete={handleDelete}
             onDeleteDoc={handleDeleteDoc}
             onUploadDoc={handleUploadDoc}
@@ -2153,6 +2598,19 @@ export default function VerifikasiPage() {
             onBatchFinished={handleBatchFinished}
             uploadingDocType={uploadingDocType}
             saving={saving}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Modal Input Manual / Edit Data Peserta */}
+      <AnimatePresence>
+        {formModalMode && (
+          <AdminRegistrationFormModal
+            mode={formModalMode}
+            initialReg={formModalMode === 'edit' ? selected : null}
+            saving={saving}
+            onClose={() => setFormModalMode(null)}
+            onSubmit={handleFormSubmit}
           />
         )}
       </AnimatePresence>

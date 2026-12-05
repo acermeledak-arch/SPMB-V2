@@ -6,7 +6,7 @@ import { useAdminAuthStore } from '@/store'
 
 const navItems = [
   { to: '/admin', icon: LayoutDashboard, label: 'Dashboard', exact: true },
-  { to: '/admin/verifikasi', icon: ShieldCheck, label: 'Verifikasi', exact: false },
+  { to: '/admin/verifikasi', icon: ShieldCheck, label: 'Pendaftar', exact: false },
   { to: '/admin/dokumen', icon: FileUp, label: 'Dokumen', exact: false },
   { to: '/admin/antrian', icon: Users2, label: 'Antrian', exact: false },
   { to: '/admin/pengumuman', icon: Megaphone, label: 'Pengumuman', exact: false },
