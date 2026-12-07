@@ -15,6 +15,7 @@ import {
   syncVerifikasiQueue,
   formatIndonesianFullDate,
   formatPeriodHoursLabel,
+  buildDailySchedulePlan,
 } from '@/lib/queueSync'
 import { sendTestWa, diagnoseWaSetup, type WaDiagnosis } from '@/lib/whatsapp'
 import type { SystemState, JalurPendaftaran } from '@/types'
@@ -154,6 +155,8 @@ export default function SystemStatePage() {
       if (newState === 'verifikasi') {
         const res = await syncVerifikasiQueue({
           startDate: settings?.verification_start?.slice(0, 10),
+          endDate: settings?.verification_end?.slice(0, 10),
+          totalQuota: settings?.registration_quota ?? 160,
           jamKedatangan: settings?.verification_hours?.trim() || '08.00 - 12.00 WITA',
           maxPerDay: settings?.verification_daily_quota ?? 0,
         })
@@ -170,6 +173,8 @@ export default function SystemStatePage() {
       if (newState === 'daftar_ulang') {
         const res = await syncLulusQueue({
           startDate: settings?.re_registration_start?.slice(0, 10),
+          endDate: settings?.re_registration_end?.slice(0, 10),
+          totalQuota: settings?.registration_quota ?? 160,
           jamKedatangan: settings?.re_registration_hours?.trim() || '08.00 - 12.00 WITA',
           maxPerDay: settings?.re_registration_daily_quota ?? 0,
         })
@@ -309,23 +314,27 @@ export default function SystemStatePage() {
       setVerificationSchedule(nextVerifStart ?? null, nextVerifEnd ?? null, cleanVerifHours, parsedVerifDailyQuota)
       setReRegistrationDates(nextReRegStart ?? null, nextReRegEnd ?? null)
       setReRegistrationHours(cleanReRegHours)
-      if (verifStart && settings?.state === 'verifikasi') {
+      if (verifStart) {
         await syncVerifikasiQueue({
           startDate: verifStart,
+          endDate: verifEnd || undefined,
+          totalQuota: Number(quota) || 160,
           jamKedatangan: cleanVerifHours,
           maxPerDay: parsedVerifDailyQuota,
         })
       }
-      if (reRegStart && (settings?.state === 'daftar_ulang' || settings?.state === 'pengumuman_kelulusan')) {
+      if (reRegStart) {
         await syncLulusQueue({
           startDate: reRegStart,
+          endDate: reRegEnd || undefined,
+          totalQuota: Number(quota) || 160,
           jamKedatangan: cleanReRegHours,
           maxPerDay: parsedDailyQuota,
         })
       }
       setSaving(false)
       setEditMode(false)
-      showToast('Pengaturan kuota, jadwal verifikasi, dan daftar ulang disimpan', 'success')
+      showToast('Pengaturan & jadwal antrian otomatis diperbarui', 'success')
     } else {
       setSaving(false)
       showToast('Gagal menyimpan: ' + error, 'error')
@@ -1174,11 +1183,31 @@ export default function SystemStatePage() {
                 { label: 'Mulai verifikasi berkas', value: settings?.verification_start ? formatIndonesianFullDate(settings.verification_start) : '—', icon: Calendar },
                 { label: 'Selesai verifikasi berkas', value: settings?.verification_end ? formatIndonesianFullDate(settings.verification_end) : '—', icon: Calendar },
                 { label: 'Jam verifikasi berkas', value: formatPeriodHoursLabel(settings?.verification_hours), icon: Clock },
-                { label: 'Kuota verifikasi per hari', value: settings?.verification_daily_quota ? `${settings.verification_daily_quota} siswa / hari` : 'Semua dalam 1 hari', icon: Users },
+                {
+                  label: 'Pembagian harian verifikasi',
+                  value: buildDailySchedulePlan({
+                    startDate: settings?.verification_start,
+                    endDate: settings?.verification_end,
+                    totalQuota: settings?.registration_quota ?? 160,
+                    maxPerDay: settings?.verification_daily_quota ?? 0,
+                    jamKedatangan: settings?.verification_hours,
+                  }).summaryText,
+                  icon: Users,
+                },
                 { label: 'Mulai daftar ulang', value: settings?.re_registration_start ? formatIndonesianFullDate(settings.re_registration_start) : '—', icon: Calendar },
                 { label: 'Selesai daftar ulang', value: settings?.re_registration_end ? formatIndonesianFullDate(settings.re_registration_end) : '—', icon: Calendar },
                 { label: 'Jam daftar ulang', value: formatPeriodHoursLabel(settings?.re_registration_hours), icon: Clock },
-                { label: 'Kuota daftar ulang per hari', value: settings?.re_registration_daily_quota ? `${settings.re_registration_daily_quota} siswa / hari` : 'Semua dalam 1 hari', icon: Users },
+                {
+                  label: 'Pembagian harian daftar ulang',
+                  value: buildDailySchedulePlan({
+                    startDate: settings?.re_registration_start,
+                    endDate: settings?.re_registration_end,
+                    totalQuota: settings?.registration_quota ?? 160,
+                    maxPerDay: settings?.re_registration_daily_quota ?? 0,
+                    jamKedatangan: settings?.re_registration_hours,
+                  }).summaryText,
+                  icon: Users,
+                },
               ].map((item) => (
                 <div
                   key={item.label}
@@ -1261,8 +1290,17 @@ export default function SystemStatePage() {
                     />
                   </div>
                 </div>
+                <p style={{ fontSize: '0.75rem', color: '#0369a1', fontWeight: 500, lineHeight: 1.45 }}>
+                  {buildDailySchedulePlan({
+                    startDate: verifStart || null,
+                    endDate: verifEnd || null,
+                    totalQuota: Number(quota) || 160,
+                    maxPerDay: Number(verifDailyQuota) || 0,
+                    jamKedatangan: verifHours,
+                  }).summaryText}
+                </p>
                 <p style={{ fontSize: '0.75rem', color: '#475569', lineHeight: 1.45 }}>
-                  Bawaan otomatis: Senin–Kamis 08.00 - 12.00 WITA, Jumat 08.00 - 11.00 WITA. Jadwal & jam ini otomatis tercantum di pesan WhatsApp konfirmasi pendaftaran dan halaman Cek Status.
+                  Kosongkan/isi 0 pada Kuota per hari agar sistem membagi otomatis sesuai jumlah hari kerja (Senin–Kamis 4 jam, Jumat 3 jam, Sabtu–Minggu libur). Setiap siswa menerima 1 hari & jam pasti di WA.
                 </p>
               </div>
 
@@ -1300,8 +1338,17 @@ export default function SystemStatePage() {
                     />
                   </div>
                 </div>
+                <p style={{ fontSize: '0.75rem', color: '#1e40af', fontWeight: 500, lineHeight: 1.45 }}>
+                  {buildDailySchedulePlan({
+                    startDate: reRegStart || null,
+                    endDate: reRegEnd || null,
+                    totalQuota: Number(quota) || 160,
+                    maxPerDay: Number(dailyQuota) || 0,
+                    jamKedatangan: reRegHours,
+                  }).summaryText}
+                </p>
                 <p style={{ fontSize: '0.75rem', color: '#475569', lineHeight: 1.45 }}>
-                  Jika kuota harian diisi (mis. 40), antrian 001–040 masuk Hari 1, 041–080 masuk Hari 2, dst. (hari Minggu dilewati otomatis).
+                  Kosongkan/isi 0 agar dibagi otomatis proporsional sesuai hari kerja (Senin–Kamis 08.00–12.00, Jumat 08.00–11.00, Sabtu–Minggu libur).
                 </p>
               </div>
 

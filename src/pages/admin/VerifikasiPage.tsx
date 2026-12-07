@@ -1,11 +1,12 @@
-import { useState, useMemo, useRef } from 'react'
+import { useState, useMemo, useRef, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   ShieldCheck, Search, X, CheckCircle, XCircle,
   FileText, User, ChevronRight, ExternalLink, RefreshCw,
   AlertCircle, Clock, CheckCheck, MapPin, Trophy, Heart, ArrowLeftRight,
   SlidersHorizontal, Trash2, ScanLine, Upload, Loader2, FolderUp,
-  Pencil, UserPlus, Printer, RotateCcw, ArrowUpDown
+  Pencil, UserPlus, Printer, RotateCcw, ArrowUpDown,
+  MessageSquare, Send, Pause, Play
 } from 'lucide-react'
 import { useSystemStore } from '@/store'
 import { useRegistrations } from '@/hooks/useAdminData'
@@ -13,7 +14,8 @@ import { useDocumentTypes, getDocLabel } from '@/hooks/useDocumentTypes'
 import { compressImage } from '@/lib/utils'
 import { uploadToGDrive } from '@/lib/gas'
 import { printBuktiPendaftaran } from '@/lib/printBuktiPendaftaran'
-import { isWaAutoEnabledLive, sendDaftarWa, sendVerifikasiWa } from '@/lib/whatsapp'
+import { ensureSingleVerifikasiQueue } from '@/lib/queueSync'
+import { isWaAutoEnabledLive, sendDaftarWa, sendVerifikasiWa, canSendSlot } from '@/lib/whatsapp'
 import DocumentScannerModal from '@/components/DocumentScannerModal'
 import BulkDocUploadModal from '@/components/admin/BulkDocUploadModal'
 import AdminRegistrationFormModal, { type AdminRegistrationSubmitPayload } from '@/components/admin/AdminRegistrationFormModal'
@@ -1778,9 +1780,184 @@ export default function VerifikasiPage() {
   const [uploadingDocType, setUploadingDocType] = useState<string | null>(null)
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null)
 
+  // State Deteksi & Bulk Kirim Ulang WA Tertunda (anti-blokir jeda aman)
+  const [showPendingWaList, setShowPendingWaList] = useState(false)
+  const [waBulkRunning, setWaBulkRunning] = useState(false)
+  const [waBulkPaused, setWaBulkPaused] = useState(false)
+  const [waBulkPhase, setWaBulkPhase] = useState('')
+  const [waBulkTarget, setWaBulkTarget] = useState('')
+  const [waBulkCountdown, setWaBulkCountdown] = useState(0)
+  const [waBulkStats, setWaBulkStats] = useState({ total: 0, done: 0, sent: 0, failed: 0 })
+  const [waBulkLastError, setWaBulkLastError] = useState<string | null>(null)
+  const waBulkAbortRef = useRef(false)
+  const waBulkPauseRef = useRef(false)
+
+  useEffect(() => {
+    return () => {
+      waBulkAbortRef.current = true
+    }
+  }, [])
+
   const showToast = (msg: string, type: 'success' | 'error') => {
     setToast({ msg, type })
     setTimeout(() => setToast(null), 3000)
+  }
+
+  // Deteksi pendaftar yang belum menerima WA Daftar (status Menunggu) atau WA Terverifikasi (status Verified)
+  const pendingWaTasks = useMemo(() => {
+    type PendingWaTask = {
+      reg: Registration
+      slot: 'daftar' | 'verifikasi'
+      phone: string
+      nama: string
+      regNumber: string
+    }
+    const tasks: PendingWaTask[] = []
+    for (const r of registrations) {
+      const phone = (r.data_diri?.no_hp || r.no_hp || '').trim()
+      if (!phone) continue
+      const nama = r.data_diri?.nama_lengkap || r.nama_lengkap || 'Calon Peserta Didik'
+      const regNumber = r.registration_number || 'SPMB'
+
+      if (r.status === 'submitted' && canSendSlot(r.wa_log, 'daftar').allowed) {
+        tasks.push({ reg: r, slot: 'daftar', phone, nama, regNumber })
+      } else if (r.status === 'verified' && canSendSlot(r.wa_log, 'verifikasi').allowed) {
+        tasks.push({ reg: r, slot: 'verifikasi', phone, nama, regNumber })
+      }
+    }
+    return tasks.sort((a, b) => parseRegNumberSeq(a.regNumber) - parseRegNumberSeq(b.regNumber))
+  }, [registrations])
+
+  const pendingDaftarCount = useMemo(
+    () => pendingWaTasks.filter((t) => t.slot === 'daftar').length,
+    [pendingWaTasks]
+  )
+  const pendingVerifCount = useMemo(
+    () => pendingWaTasks.filter((t) => t.slot === 'verifikasi').length,
+    [pendingWaTasks]
+  )
+
+  const sleepBulkWithCountdown = async (seconds: number, label: string): Promise<boolean> => {
+    let remaining = seconds
+    setWaBulkPhase(label)
+    setWaBulkCountdown(remaining)
+    while (remaining > 0) {
+      if (waBulkAbortRef.current) return false
+      if (waBulkPauseRef.current) {
+        setWaBulkPhase('Dijeda panitia — klik Lanjutkan kapan saja')
+        await new Promise((r) => setTimeout(r, 300))
+        continue
+      }
+      setWaBulkPhase(label)
+      setWaBulkCountdown(remaining)
+      await new Promise((r) => setTimeout(r, 1000))
+      remaining--
+    }
+    setWaBulkCountdown(0)
+    return !waBulkAbortRef.current
+  }
+
+  const handleStartBulkResendWa = async () => {
+    const waActive = await isWaAutoEnabledLive(waAutoEnabled)
+    if (!waActive) {
+      showToast('Aktifkan dulu Notifikasi WA Otomatis di menu Sistem', 'error')
+      return
+    }
+    const queue = [...pendingWaTasks]
+    if (queue.length === 0) {
+      showToast('Semua pendaftar sudah menerima pesan WA', 'success')
+      return
+    }
+
+    const GROUP_SIZE = 15
+    const GROUP_REST_SEC = 5 * 60
+    const totalGroups = Math.ceil(queue.length / GROUP_SIZE)
+
+    waBulkAbortRef.current = false
+    waBulkPauseRef.current = false
+    setWaBulkRunning(true)
+    setWaBulkPaused(false)
+    setWaBulkLastError(null)
+    setWaBulkStats({ total: queue.length, done: 0, sent: 0, failed: 0 })
+
+    let sent = 0
+    let failed = 0
+
+    for (let i = 0; i < queue.length; i++) {
+      while (waBulkPauseRef.current && !waBulkAbortRef.current) {
+        setWaBulkPhase('Dijeda panitia — klik Lanjutkan kapan saja')
+        await new Promise((r) => setTimeout(r, 300))
+      }
+      if (waBulkAbortRef.current) break
+
+      const task = queue[i]
+      const groupNo = Math.floor(i / GROUP_SIZE) + 1
+      const slotLabel = task.slot === 'daftar' ? 'WA Daftar' : 'WA Terverifikasi'
+      setWaBulkTarget(`${task.regNumber} · ${task.nama} (${slotLabel})`)
+      setWaBulkPhase(`Mengirim ${i + 1} dari ${queue.length} (Kelompok ${groupNo}/${totalGroups})`)
+      setWaBulkCountdown(0)
+
+      const res =
+        task.slot === 'daftar'
+          ? await sendDaftarWa({
+              registrationId: task.reg.id,
+              registrationNumber: task.regNumber,
+              namaLengkap: task.nama,
+              phone: task.phone,
+              jalur: task.reg.jalur_data?.jalur,
+              studentUploadEnabled,
+              knownWaLog: task.reg.wa_log,
+            })
+          : await sendVerifikasiWa({
+              registrationId: task.reg.id,
+              registrationNumber: task.regNumber,
+              namaLengkap: task.nama,
+              phone: task.phone,
+              knownWaLog: task.reg.wa_log,
+            })
+
+      if (res.ok) {
+        sent++
+      } else if (!res.skipped) {
+        failed++
+        setWaBulkLastError(`${task.regNumber}: ${res.reason ?? 'Gagal mengirim WA'}`)
+      }
+
+      setWaBulkStats({ total: queue.length, done: i + 1, sent, failed })
+
+      if (i >= queue.length - 1 || waBulkAbortRef.current) break
+
+      const isEndOfGroup = (i + 1) % GROUP_SIZE === 0
+      if (isEndOfGroup) {
+        const ok = await sleepBulkWithCountdown(
+          GROUP_REST_SEC,
+          `Istirahat aman antar kelompok (Kelompok ${groupNo}/${totalGroups} selesai)`
+        )
+        if (!ok) break
+      } else {
+        const randomDelay = 8 + Math.floor(Math.random() * 8)
+        const ok = await sleepBulkWithCountdown(
+          randomDelay,
+          `Jeda aman ke pendaftar berikutnya (${i + 2}/${queue.length})`
+        )
+        if (!ok) break
+      }
+    }
+
+    setWaBulkRunning(false)
+    setWaBulkPaused(false)
+    setWaBulkCountdown(0)
+    setWaBulkTarget('')
+    setWaBulkPhase('')
+    await refresh()
+
+    if (waBulkAbortRef.current) {
+      showToast(`Pengiriman ulang dihentikan (${sent} terkirim, ${failed} gagal)`, 'error')
+    } else if (failed > 0) {
+      showToast(`Selesai: ${sent} WA terkirim, ${failed} masih gagal (cek koneksi Fonnte)`, 'error')
+    } else {
+      showToast(`Berhasil mengirim ulang ${sent} pesan WA tertunda`, 'success')
+    }
   }
 
   const statusCounts = useMemo(() => ({
@@ -2072,6 +2249,18 @@ export default function VerifikasiPage() {
         showToast('Gagal menyimpan pendaftar manual: ' + err, 'error')
         return
       }
+      let queueJadwal: string | null = null
+      let queueJam: string | null = null
+      if (created?.id && registration_number && payload.initial_status === 'submitted') {
+        const qRes = await ensureSingleVerifikasiQueue({
+          registrationId: created.id,
+          registrationNumber: registration_number,
+          namaLengkap: payload.data_diri.nama_lengkap,
+        })
+        queueJadwal = qRes.jadwalTanggal
+        queueJam = qRes.jamKedatangan
+      }
+
       let waSuffix = ''
       const waActive = await isWaAutoEnabledLive(waAutoEnabled)
       if (waActive && created?.id && registration_number && payload.data_diri.no_hp) {
@@ -2082,6 +2271,8 @@ export default function VerifikasiPage() {
           phone: payload.data_diri.no_hp,
           jalur: payload.jalur_data?.jalur,
           studentUploadEnabled,
+          jadwalTanggal: queueJadwal,
+          jamKedatangan: queueJam,
           knownWaLog: created.wa_log,
         })
         if (waRes.ok) waSuffix = ' · WA terkirim'
@@ -2198,6 +2389,221 @@ export default function VerifikasiPage() {
             </motion.div>
           )}
         </AnimatePresence>
+
+        {/* Banner Deteksi WA Gagal / Tertunda + Bulk Kirim Ulang */}
+        {(pendingWaTasks.length > 0 || waBulkRunning) && (
+          <div
+            style={{
+              background: '#fffbeb',
+              border: '1px solid #fde68a',
+              borderRadius: 12,
+              padding: '12px 14px',
+              marginBottom: 12,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, flex: 1, minWidth: 220 }}>
+                <div
+                  style={{
+                    width: 34,
+                    height: 34,
+                    borderRadius: 8,
+                    background: '#fef3c7',
+                    border: '1px solid #fcd34d',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  <MessageSquare size={16} strokeWidth={1.75} style={{ color: '#b45309' }} />
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <p style={{ fontSize: '0.8125rem', fontWeight: 700, color: '#92400e', fontVariantNumeric: 'tabular-nums' }}>
+                    {waBulkRunning
+                      ? `Mengirim ulang WA tertunda (${waBulkStats.done}/${waBulkStats.total})`
+                      : `${pendingWaTasks.length} pesan WA tertunda / gagal terkirim`}
+                  </p>
+                  <p style={{ fontSize: '0.75rem', color: '#78350f', marginTop: 2, lineHeight: 1.45 }}>
+                    {waBulkRunning
+                      ? waBulkPhase
+                      : [
+                          pendingDaftarCount > 0 ? `${pendingDaftarCount} WA Daftar` : null,
+                          pendingVerifCount > 0 ? `${pendingVerifCount} WA Terverifikasi` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ') + ' · Pastikan Fonnte terhubung lalu kirim ulang (jeda aman 8–15 dtk/siswa).'}
+                  </p>
+                </div>
+              </div>
+
+              {!waBulkRunning ? (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    onClick={() => setShowPendingWaList((v) => !v)}
+                    style={{
+                      height: 34,
+                      padding: '0 10px',
+                      borderRadius: 8,
+                      border: '1px solid #fcd34d',
+                      background: '#ffffff',
+                      color: '#92400e',
+                      fontSize: '0.75rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {showPendingWaList ? 'Tutup daftar' : 'Lihat daftar'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleStartBulkResendWa}
+                    style={{
+                      height: 34,
+                      padding: '0 12px',
+                      borderRadius: 8,
+                      border: 'none',
+                      background: '#b45309',
+                      color: '#ffffff',
+                      fontSize: '0.75rem',
+                      fontWeight: 600,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <Send size={13} strokeWidth={2} />
+                    Bulk kirim ulang ({pendingWaTasks.length})
+                  </button>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !waBulkPauseRef.current
+                      waBulkPauseRef.current = next
+                      setWaBulkPaused(next)
+                    }}
+                    style={{
+                      height: 34,
+                      padding: '0 10px',
+                      borderRadius: 8,
+                      border: '1px solid #fcd34d',
+                      background: '#ffffff',
+                      color: '#92400e',
+                      fontSize: '0.75rem',
+                      fontWeight: 600,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {waBulkPaused ? <Play size={13} strokeWidth={2} /> : <Pause size={13} strokeWidth={2} />}
+                    {waBulkPaused ? 'Lanjutkan' : 'Jeda'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { waBulkAbortRef.current = true }}
+                    style={{
+                      height: 34,
+                      padding: '0 10px',
+                      borderRadius: 8,
+                      border: '1px solid #fecaca',
+                      background: '#fef2f2',
+                      color: '#dc2626',
+                      fontSize: '0.75rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Hentikan
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {waBulkRunning && (
+              <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid #fde68a' }}>
+                <div style={{ height: 6, borderRadius: 999, background: '#fef3c7', overflow: 'hidden', marginBottom: 6 }}>
+                  <div
+                    style={{
+                      height: '100%',
+                      width: `${waBulkStats.total > 0 ? Math.round((waBulkStats.done / waBulkStats.total) * 100) : 0}%`,
+                      background: '#b45309',
+                      transition: 'width 0.25s ease',
+                    }}
+                  />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: '0.75rem', color: '#78350f', fontVariantNumeric: 'tabular-nums' }}>
+                  <span>{waBulkTarget || 'Menyiapkan antrian...'}</span>
+                  <span>
+                    Terkirim: <strong>{waBulkStats.sent}</strong> · Gagal: <strong>{waBulkStats.failed}</strong>
+                    {waBulkCountdown > 0 ? ` · Jeda ${waBulkCountdown} dtk` : ''}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {waBulkLastError && (
+              <p style={{ marginTop: 8, fontSize: '0.75rem', color: '#dc2626', fontWeight: 500 }}>
+                Error terakhir: {waBulkLastError}
+              </p>
+            )}
+
+            {!waBulkRunning && showPendingWaList && pendingWaTasks.length > 0 && (
+              <div
+                style={{
+                  marginTop: 10,
+                  paddingTop: 10,
+                  borderTop: '1px solid #fde68a',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                  maxHeight: 180,
+                  overflowY: 'auto',
+                }}
+              >
+                {pendingWaTasks.map((t) => (
+                  <div
+                    key={`${t.reg.id}-${t.slot}`}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      padding: '6px 10px',
+                      borderRadius: 8,
+                      background: '#ffffff',
+                      border: '1px solid #fde68a',
+                      fontSize: '0.75rem',
+                    }}
+                  >
+                    <span style={{ color: '#0f172a', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <strong>{t.regNumber}</strong> · {t.nama} ({t.phone})
+                    </span>
+                    <span
+                      style={{
+                        flexShrink: 0,
+                        padding: '1px 7px',
+                        borderRadius: 999,
+                        background: t.slot === 'daftar' ? '#eff6ff' : '#f0fdf4',
+                        color: t.slot === 'daftar' ? '#1e40af' : '#15803d',
+                        fontWeight: 600,
+                        fontSize: '0.6875rem',
+                      }}
+                    >
+                      {t.slot === 'daftar' ? 'WA Daftar' : 'WA Terverifikasi'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Search + Filter row */}
         <div style={{ display: 'flex', gap: 8, marginBottom: 12, alignItems: 'center' }}>
@@ -2548,6 +2954,22 @@ export default function VerifikasiPage() {
                             ? `Berkas ${uploadedCount}/${requiredForJalur.length}`
                             : `${uploadedCount} berkas`}
                         </span>
+                        {((reg.status === 'submitted' && canSendSlot(reg.wa_log, 'daftar').allowed) ||
+                          (reg.status === 'verified' && canSendSlot(reg.wa_log, 'verifikasi').allowed)) && (
+                          <span
+                            style={{
+                              fontSize: '0.75rem',
+                              fontWeight: 600,
+                              color: '#b45309',
+                              background: '#fffbeb',
+                              border: '1px solid #fde68a',
+                              padding: '1px 8px',
+                              borderRadius: 999,
+                            }}
+                          >
+                            {reg.status === 'submitted' ? 'WA daftar belum terkirim' : 'WA verifikasi belum terkirim'}
+                          </span>
+                        )}
                         {sortBy === 'jarak_asc' && reg.jalur_data?.jarak_rumah_ke_sekolah && (
                           <span
                             style={{

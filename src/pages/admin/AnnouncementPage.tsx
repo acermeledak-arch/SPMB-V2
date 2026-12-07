@@ -8,7 +8,11 @@ import {
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useSystemStore } from '@/store'
-import { extractQueueNumberFromReg } from '@/lib/queueSync'
+import {
+  extractQueueNumberFromReg,
+  syncLulusQueue,
+  removeSingleDaftarUlangQueue,
+} from '@/lib/queueSync'
 import { canSendSlot, normalizeWaLog, sendKelulusanWa } from '@/lib/whatsapp'
 import type { Announcement, WaLog } from '@/types'
 
@@ -386,22 +390,46 @@ export default function AnnouncementPage() {
       return
     }
 
+    const resolvedStatus = (data?.status as KelulusanRow['status'] | undefined) ?? nextStatus
+
+    // Sinkronkan antrian daftar ulang otomatis tanpa panitia perlu klik Generate
+    if (resolvedStatus !== 'lulus') {
+      await removeSingleDaftarUlangQueue(row.registration_id)
+    }
+    await syncLulusQueue()
+
+    // Muat ulang daftar agar tanggal & jam daftar ulang terbaru langsung terpasang
+    const { data: duRow } = await supabase
+      .from('daftar_ulang')
+      .select('nomor_antrian, jadwal_tanggal, jam_kedatangan')
+      .eq('registration_id', row.registration_id)
+      .maybeSingle()
+
     setKelulusan((prev) =>
       prev.map((item) =>
         item.registration_id === row.registration_id
           ? {
               ...item,
               id: (data?.id as string | undefined) ?? item.id,
-              status: (data?.status as KelulusanRow['status'] | undefined) ?? nextStatus,
+              status: resolvedStatus,
+              nomor_antrian: (duRow?.nomor_antrian as string | undefined) ?? item.nomor_antrian,
+              jadwal_tanggal:
+                resolvedStatus === 'lulus'
+                  ? ((duRow?.jadwal_tanggal as string | undefined) ?? item.jadwal_tanggal)
+                  : null,
+              jam_kedatangan:
+                resolvedStatus === 'lulus'
+                  ? ((duRow?.jam_kedatangan as string | undefined) ?? item.jam_kedatangan)
+                  : null,
             }
           : item
       )
     )
 
     showToast(
-      nextStatus === 'lulus'
-        ? `${row.nama} ditetapkan Lulus`
-        : nextStatus === 'tidak_lulus'
+      resolvedStatus === 'lulus'
+        ? `${row.nama} ditetapkan Lulus & otomatis masuk antrian daftar ulang`
+        : resolvedStatus === 'tidak_lulus'
           ? `${row.nama} ditetapkan Tidak lulus`
           : `Status kelulusan ${row.nama} direset`,
       'success'

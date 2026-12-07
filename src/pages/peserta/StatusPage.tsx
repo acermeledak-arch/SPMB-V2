@@ -7,9 +7,8 @@ import { useDocumentTypes, getDocLabel } from '@/hooks/useDocumentTypes'
 import {
   formatIndonesianFullDate,
   extractQueueNumberFromReg,
-  computeDateForRegistrationNumber,
+  computeSlotForRegistrationNumber,
   resolveServiceHoursForDate,
-  formatPeriodHoursLabel,
 } from '@/lib/queueSync'
 import ConfettiBurst from '@/components/ConfettiBurst'
 import type { LookupRegistrationResult } from '@/types'
@@ -104,6 +103,7 @@ export default function StatusPage() {
   const {
     state: systemState,
     academicYear,
+    quota,
     verificationStart,
     verificationEnd,
     verificationHours,
@@ -355,6 +355,7 @@ export default function StatusPage() {
           <StatusResultView
             reg={activeReg}
             systemState={systemState}
+            totalQuota={quota}
             verificationStart={verificationStart}
             verificationEnd={verificationEnd}
             verificationHours={verificationHours}
@@ -375,6 +376,7 @@ export default function StatusPage() {
 function StatusResultView({
   reg,
   systemState,
+  totalQuota,
   verificationStart,
   verificationEnd,
   verificationHours,
@@ -386,6 +388,7 @@ function StatusResultView({
 }: {
   reg: LookupRegistrationResult
   systemState: string
+  totalQuota: number
   verificationStart: string | null
   verificationEnd: string | null
   verificationHours: string
@@ -432,28 +435,23 @@ function StatusResultView({
       reRegistrationHours
   )
 
-  // Data antrian & jadwal Verifikasi Berkas (Tahap 1)
+  // Data antrian & jadwal Verifikasi Berkas (Tahap 1 — tegas 1 hari kerja & 1 jam pasti)
   const verifAntrian = reg.antrian_verifikasi ?? null
   const verifAntrianCfg = verifAntrian ? ANTRIAN_CONFIG[verifAntrian.status] : null
   const verifQueueNumber = verifAntrian?.nomor_antrian ?? extractQueueNumberFromReg(reg.registration_number)
-  const verifDateRaw =
-    verifAntrian?.jadwal_tanggal ??
-    computeDateForRegistrationNumber(reg.registration_number, verificationStart, verificationDailyQuota)
+  const computedVerifSlot = computeSlotForRegistrationNumber(reg.registration_number, {
+    startDate: verificationStart,
+    endDate: verificationEnd,
+    totalQuota,
+    maxPerDay: verificationDailyQuota,
+    jamKedatangan: verificationHours,
+  })
+  const verifDateRaw = verifAntrian?.jadwal_tanggal ?? computedVerifSlot?.date ?? null
   const verifFormattedDate = verifDateRaw ? formatIndonesianFullDate(verifDateRaw) : null
-  const verifPeriodText = verificationStart
-    ? verificationEnd && verificationEnd.slice(0, 10) !== verificationStart.slice(0, 10)
-      ? `${formatIndonesianFullDate(verificationStart)} s.d. ${formatIndonesianFullDate(verificationEnd)}`
-      : formatIndonesianFullDate(verificationStart)
-    : null
-  const isVerifMultiDayUnassigned =
-    !verifAntrian?.jadwal_tanggal &&
-    Boolean(verificationStart) &&
-    Boolean(verificationEnd) &&
-    verificationStart!.slice(0, 10) !== verificationEnd!.slice(0, 10) &&
-    verificationDailyQuota <= 0
-  const verifTime = isVerifMultiDayUnassigned
-    ? formatPeriodHoursLabel(verificationHours)
-    : resolveServiceHoursForDate(verifDateRaw, verifAntrian?.jam_kedatangan ?? verificationHours)
+  const verifTime = resolveServiceHoursForDate(
+    verifDateRaw,
+    verifAntrian?.jam_kedatangan ?? computedVerifSlot?.hours ?? verificationHours
+  )
   const showVerifQueueCard =
     !isKelulusanStage &&
     !isDaftarUlangStage &&
@@ -699,12 +697,6 @@ function StatusResultView({
                 <span>
                   Hari & tanggal: <strong>{verifFormattedDate}</strong>
                 </span>
-              </div>
-            )}
-            {verifPeriodText && (!verifFormattedDate || verifPeriodText !== verifFormattedDate) && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#475569' }}>
-                <CalendarDays size={15} strokeWidth={1.75} color="#64748b" style={{ flexShrink: 0 }} />
-                <span>Periode verifikasi: {verifPeriodText}</span>
               </div>
             )}
             {verifTime && (

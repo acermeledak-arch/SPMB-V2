@@ -10,7 +10,7 @@ import {
   syncLulusQueue,
   syncVerifikasiQueue,
   formatIndonesianFullDate,
-  resolveServiceHoursForDate,
+  buildDailySchedulePlan,
 } from '@/lib/queueSync'
 import type { QueueType } from '@/types'
 
@@ -79,6 +79,7 @@ function Toast({ msg, type, onClose }: { msg: string; type: 'success' | 'error';
 export default function QueueManagementPage() {
   const {
     state: systemState,
+    quota: totalQuota,
     verificationStart,
     verificationEnd,
     verificationHours,
@@ -162,8 +163,15 @@ export default function QueueManagementPage() {
     setTimeout(() => setToast(null), 3500)
   }
 
-  const fetchQueue = useCallback(async () => {
+  const fetchQueue = useCallback(async (autoSyncMissing = false) => {
     setLoading(true)
+    if (autoSyncMissing) {
+      if (activeTab === 'verifikasi') {
+        await syncVerifikasiQueue()
+      } else {
+        await syncLulusQueue()
+      }
+    }
     const { data, error } = await supabase
       .from('antrian')
       .select(`
@@ -214,8 +222,23 @@ export default function QueueManagementPage() {
 
   useEffect(() => {
     setSelectedDay('all')
-    fetchQueue()
-  }, [fetchQueue])
+    fetchQueue(true)
+
+    const channel = supabase
+      .channel(`admin-antrian-${activeTab}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'antrian' },
+        () => {
+          fetchQueue(false)
+        }
+      )
+      .subscribe()
+
+    return () => {
+      supabase.removeChannel(channel)
+    }
+  }, [activeTab, fetchQueue])
 
   const handleSyncQueue = async () => {
     setSyncing(true)
@@ -272,36 +295,35 @@ export default function QueueManagementPage() {
     const res = isVerif
       ? await syncVerifikasiQueue({
           startDate: activeStart,
+          endDate: activeEnd || undefined,
+          totalQuota,
           jamKedatangan: activeJam,
           maxPerDay: parsedMaxPerDay,
         })
       : await syncLulusQueue({
           startDate: activeStart,
+          endDate: activeEnd || undefined,
+          totalQuota,
           jamKedatangan: activeJam,
           maxPerDay: parsedMaxPerDay,
         })
     setSyncing(false)
 
     if (res.error) {
-      showToast('Gagal sinkron antrian: ' + res.error, 'error')
+      showToast('Gagal memperbarui jadwal antrian: ' + res.error, 'error')
     } else if (res.total === 0) {
-      showToast(
-        isVerif
-          ? 'Belum ada pendaftar berstatus Menunggu untuk antrian verifikasi'
-          : 'Belum ada siswa ditetapkan Lulus di menu Pengumuman',
-        'error'
-      )
+      showToast('Pengaturan jadwal disimpan (belum ada peserta pada tahap ini)', 'success')
+      setShowSchedulePanel(false)
     } else {
-      const daysInfo = parsedMaxPerDay > 0 ? ` (${parsedMaxPerDay} siswa/hari)` : ''
       showToast(
         isVerif
-          ? `${res.total} pendaftar menunggu masuk antrian verifikasi${daysInfo}`
-          : `${res.total} siswa lulus masuk antrian daftar ulang${daysInfo}`,
+          ? `Jadwal diperbarui · ${res.total} antrian verifikasi otomatis dibagi per hari`
+          : `Jadwal diperbarui · ${res.total} antrian daftar ulang otomatis dibagi per hari`,
         'success'
       )
       setSelectedDay('all')
       setShowSchedulePanel(false)
-      fetchQueue()
+      fetchQueue(false)
     }
   }
 
@@ -358,6 +380,29 @@ export default function QueueManagementPage() {
     selesai: visibleQueue.filter((q) => q.status === 'selesai').length,
   }
 
+  const activePlan = useMemo(
+    () =>
+      buildDailySchedulePlan({
+        startDate: activeTab === 'verifikasi' ? verifStartDate : startDate,
+        endDate: (activeTab === 'verifikasi' ? verifEndDate : endDate) || null,
+        totalQuota,
+        maxPerDay: Number(activeTab === 'verifikasi' ? verifMaxPerDay : maxPerDay) || 0,
+        jamKedatangan: activeTab === 'verifikasi' ? verifJam : jamKedatangan,
+      }),
+    [
+      activeTab,
+      verifStartDate,
+      verifEndDate,
+      verifMaxPerDay,
+      verifJam,
+      startDate,
+      endDate,
+      maxPerDay,
+      jamKedatangan,
+      totalQuota,
+    ]
+  )
+
   const sedangDipanggil = queue.find((q) => q.status === 'dipanggil')
 
   return (
@@ -408,7 +453,7 @@ export default function QueueManagementPage() {
               <ExternalLink size={12} strokeWidth={2} />
             </a>
             <button
-              onClick={fetchQueue}
+              onClick={() => fetchQueue(true)}
               title="Muat ulang antrian"
               style={{
                 width: 36,
@@ -579,16 +624,11 @@ export default function QueueManagementPage() {
               <div style={{ minWidth: 0 }}>
                 <p style={{ fontSize: '0.875rem', fontWeight: 600, color: '#0f172a' }}>
                   {activeTab === 'verifikasi'
-                    ? 'Jadwal & generate antrian verifikasi berkas'
-                    : 'Jadwal & generate antrian siswa lulus'}
+                    ? 'Pembagian jadwal verifikasi berkas (otomatis)'
+                    : 'Pembagian jadwal daftar ulang (otomatis)'}
                 </p>
-                <p style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 2 }}>
-                  Nomor antrian mengikuti no. pendaftaran (SPMB-001 → 001) ·{' '}
-                  {formatIndonesianFullDate(activeTab === 'verifikasi' ? verifStartDate : startDate)} ·{' '}
-                  {resolveServiceHoursForDate(
-                    activeTab === 'verifikasi' ? verifStartDate : startDate,
-                    activeTab === 'verifikasi' ? verifJam : jamKedatangan
-                  )}
+                <p style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 2, lineHeight: 1.45 }}>
+                  {activePlan.summaryText}
                 </p>
               </div>
             </div>
@@ -607,11 +647,11 @@ export default function QueueManagementPage() {
                 flexShrink: 0,
               }}
             >
-              {showSchedulePanel ? 'Tutup' : 'Atur jadwal'}
+              {showSchedulePanel ? 'Tutup' : 'Ubah jadwal'}
             </button>
           </div>
 
-          {(showSchedulePanel || (!loading && queue.length === 0)) && (
+          {showSchedulePanel && (
             <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
                 <div>
@@ -637,7 +677,7 @@ export default function QueueManagementPage() {
 
                 <div>
                   <label style={{ fontSize: '0.75rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: 4 }}>
-                    {activeTab === 'verifikasi' ? 'Tanggal selesai (opsional)' : 'Tanggal selesai (opsional)'}
+                    Tanggal selesai periode
                   </label>
                   <input
                     type="date"
@@ -653,7 +693,7 @@ export default function QueueManagementPage() {
 
                 <div>
                   <label style={{ fontSize: '0.75rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: 4 }}>
-                    Jam kedatangan
+                    Jam layanan (opsional)
                   </label>
                   <input
                     value={activeTab === 'verifikasi' ? verifJam : jamKedatangan}
@@ -669,7 +709,7 @@ export default function QueueManagementPage() {
 
                 <div>
                   <label style={{ fontSize: '0.75rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: 4 }}>
-                    Batas siswa/hari (opsional)
+                    Batas manual/hari (0 = rumus otomatis)
                   </label>
                   <input
                     type="number"
@@ -680,11 +720,37 @@ export default function QueueManagementPage() {
                         ? setVerifMaxPerDay(e.target.value)
                         : setMaxPerDay(e.target.value)
                     }
-                    placeholder="Kosong = semua 1 hari"
+                    placeholder="0 = bagi otomatis"
                     style={{ fontSize: '0.8125rem', padding: '9px 12px', borderRadius: 8 }}
                   />
                 </div>
               </div>
+
+              {activePlan.buckets.length > 0 && (
+                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 12px' }}>
+                  <p style={{ fontSize: '0.75rem', fontWeight: 600, color: '#334155', marginBottom: 6 }}>
+                    Rincian pembagian otomatis (Sabtu & Minggu libur):
+                  </p>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {activePlan.buckets.map((b, idx) => (
+                      <span
+                        key={b.date}
+                        style={{
+                          fontSize: '0.75rem',
+                          padding: '3px 8px',
+                          borderRadius: 6,
+                          background: b.isFriday ? '#fffbeb' : '#eff6ff',
+                          border: `1px solid ${b.isFriday ? '#fde68a' : '#bfdbfe'}`,
+                          color: b.isFriday ? '#92400e' : '#1e40af',
+                          fontWeight: 500,
+                        }}
+                      >
+                        H{idx + 1} · {formatIndonesianFullDate(b.date).split(',')[0]}: <strong>{b.capacity} siswa</strong> ({b.hours.replace(' WITA', '')})
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <button
                 type="button"
@@ -709,11 +775,7 @@ export default function QueueManagementPage() {
                 {syncing
                   ? <RefreshCw size={14} strokeWidth={2} style={{ animation: 'spin 1s linear infinite' }} />
                   : <Sparkles size={14} strokeWidth={1.75} />}
-                {syncing
-                  ? 'Menyinkronkan antrian...'
-                  : activeTab === 'verifikasi'
-                    ? 'Generate / Sinkronkan antrian verifikasi'
-                    : 'Generate / Sinkronkan antrian siswa lulus'}
+                {syncing ? 'Memperbarui jadwal...' : 'Simpan & perbarui jadwal antrian'}
               </button>
             </div>
           )}
@@ -823,11 +885,11 @@ export default function QueueManagementPage() {
             }}
           >
             <Users2 size={36} strokeWidth={1.5} style={{ color: '#94a3b8', margin: '0 auto 12px' }} />
-            <p style={{ fontWeight: 600, color: '#334155', fontSize: '0.9375rem' }}>Belum ada antrian</p>
+            <p style={{ fontWeight: 600, color: '#334155', fontSize: '0.9375rem' }}>Belum ada peserta di antrian ini</p>
             <p style={{ fontSize: '0.8125rem', color: '#64748b', marginTop: 4 }}>
               {activeTab === 'verifikasi'
-                ? 'Klik Generate / Sinkronkan antrian verifikasi di atas untuk memuat pendaftar berstatus Menunggu'
-                : 'Tetapkan siswa Lulus di menu Pengumuman lalu klik Generate / Sinkronkan antrian di atas'}
+                ? 'Pendaftar baru (berstatus Menunggu) otomatis masuk ke daftar antrian ini begitu selesai mendaftar'
+                : 'Peserta otomatis masuk ke daftar antrian ini begitu ditetapkan Lulus di menu Pengumuman'}
             </p>
           </div>
         ) : (

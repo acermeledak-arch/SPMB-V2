@@ -4,6 +4,7 @@ import { useWizardStore, useSystemStore } from '@/store'
 import { supabase, isSupabaseConfigured } from '@/lib/supabase'
 import { useDocumentTypes } from '@/hooks/useDocumentTypes'
 import { deleteFromGDrive } from '@/lib/gas'
+import { ensureSingleVerifikasiQueue } from '@/lib/queueSync'
 import { isWaAutoEnabledLive, sendDaftarWa } from '@/lib/whatsapp'
 import {
   CheckCircle2, Loader2, AlertCircle, AlertTriangle,
@@ -115,19 +116,29 @@ export default function StepSubmit({ onBack }: Props) {
       setCountdown(4)
       setState('done')
 
-      // Cek langsung status wa_auto_enabled dari DB lalu kirim WA diam-diam di latar belakang
-      const waActive = await isWaAutoEnabledLive(waAutoEnabled)
-      if (waActive && result.id && registration.data_diri.no_hp) {
+      // Otomatis masukkan pendaftar ke Antrian Verifikasi Berkas & kirim WA di latar belakang
+      if (result.id) {
         setWaSending(true)
         try {
-          await sendDaftarWa({
+          const queueRes = await ensureSingleVerifikasiQueue({
             registrationId: result.id,
             registrationNumber: result.registration_number,
             namaLengkap: registration.data_diri.nama_lengkap,
-            phone: registration.data_diri.no_hp,
-            jalur: registration.jalur_data?.jalur,
-            studentUploadEnabled,
           })
+
+          const waActive = await isWaAutoEnabledLive(waAutoEnabled)
+          if (waActive && registration.data_diri.no_hp) {
+            await sendDaftarWa({
+              registrationId: result.id,
+              registrationNumber: result.registration_number,
+              namaLengkap: registration.data_diri.nama_lengkap,
+              phone: registration.data_diri.no_hp,
+              jalur: registration.jalur_data?.jalur,
+              studentUploadEnabled,
+              jadwalTanggal: queueRes.jadwalTanggal,
+              jamKedatangan: queueRes.jamKedatangan,
+            })
+          }
         } finally {
           setWaSending(false)
         }
