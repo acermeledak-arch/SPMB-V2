@@ -275,6 +275,51 @@ export async function sendKelulusanWa(params: {
   })
 }
 
+// ─── Diagnosa Konfigurasi WA (dari Admin -> Sistem) ───────────────────────────
+
+export interface WaDiagnosis {
+  settingColumnOk: boolean
+  logColumnOk: boolean
+  enabled: boolean | null
+  apiOk: boolean
+  messages: string[]
+}
+
+export async function diagnoseWaSetup(): Promise<WaDiagnosis> {
+  const messages: string[] = []
+  let settingColumnOk = false
+  let logColumnOk = false
+  let enabled: boolean | null = null
+  let apiOk = false
+
+  const s = await supabase.from('system_settings').select('wa_auto_enabled').limit(1).maybeSingle()
+  if (s.error) {
+    messages.push(`Kolom system_settings.wa_auto_enabled belum ada: ${s.error.message}`)
+  } else {
+    settingColumnOk = true
+    enabled = typeof s.data?.wa_auto_enabled === 'boolean' ? s.data.wa_auto_enabled : null
+  }
+
+  const r = await supabase.from('registrations').select('wa_log').limit(1)
+  if (r.error) {
+    messages.push(`Kolom registrations.wa_log belum ada: ${r.error.message}`)
+  } else {
+    logColumnOk = true
+  }
+
+  try {
+    const res = await fetch('/api/send-wa', { method: 'GET' })
+    const type = res.headers.get('content-type') || ''
+    // GET harus dijawab 405 JSON oleh fungsi; selain itu endpoint tidak terpasang
+    apiOk = type.includes('application/json')
+    if (!apiOk) messages.push('Endpoint /api/send-wa tidak ditemukan (belum ter-deploy di Vercel).')
+  } catch {
+    messages.push('Endpoint /api/send-wa tidak dapat dijangkau.')
+  }
+
+  return { settingColumnOk, logColumnOk, enabled, apiOk, messages }
+}
+
 // ─── Uji Koneksi Fonnte (dari Admin -> Sistem) ────────────────────────────────
 
 export async function sendTestWa(phone: string): Promise<{ ok: boolean; error?: string }> {

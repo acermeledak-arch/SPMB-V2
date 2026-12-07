@@ -11,7 +11,7 @@ import { useSystemSettings } from '@/hooks/useAdminData'
 import { changeAdminPin } from '@/lib/adminAuth'
 import { supabase } from '@/lib/supabase'
 import { syncLulusQueue, formatIndonesianFullDate } from '@/lib/queueSync'
-import { sendTestWa } from '@/lib/whatsapp'
+import { sendTestWa, diagnoseWaSetup, type WaDiagnosis } from '@/lib/whatsapp'
 import type { SystemState, JalurPendaftaran } from '@/types'
 
 const JALUR_ITEMS: { key: JalurPendaftaran; label: string; desc: string; icon: typeof MapPin }[] = [
@@ -100,6 +100,8 @@ export default function SystemStatePage() {
   // Tes kirim WhatsApp Fonnte
   const [testWaPhone, setTestWaPhone] = useState('')
   const [sendingTestWa, setSendingTestWa] = useState(false)
+  const [waDiag, setWaDiag] = useState<WaDiagnosis | null>(null)
+  const [diagnosingWa, setDiagnosingWa] = useState(false)
 
   // Local editable fields
   const [quota, setQuota] = useState('')
@@ -218,6 +220,13 @@ export default function SystemStatePage() {
       setStoreWaAuto(isWaAutoEnabled)
       showToast('Gagal menyimpan pengaturan WA: ' + error, 'error')
     }
+  }
+
+  const handleDiagnoseWa = async () => {
+    setDiagnosingWa(true)
+    const result = await diagnoseWaSetup()
+    setWaDiag(result)
+    setDiagnosingWa(false)
   }
 
   const handleSendTestWa = async (e: React.FormEvent) => {
@@ -937,6 +946,69 @@ export default function SystemStatePage() {
                 }}
               />
             </div>
+          </div>
+
+          {/* Diagnosa Konfigurasi WA */}
+          <div style={{ marginBottom: 14 }}>
+            <button
+              type="button"
+              onClick={handleDiagnoseWa}
+              disabled={diagnosingWa}
+              style={{
+                width: '100%',
+                padding: '10px 12px',
+                borderRadius: 10,
+                border: '1px solid #bfdbfe',
+                background: '#eff6ff',
+                color: '#1e40af',
+                fontSize: '0.8125rem',
+                fontWeight: 600,
+                cursor: diagnosingWa ? 'not-allowed' : 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+              }}
+            >
+              {diagnosingWa
+                ? <RefreshCw size={14} strokeWidth={1.75} style={{ animation: 'spin 1s linear infinite' }} />
+                : <Info size={14} strokeWidth={1.75} />}
+              Periksa konfigurasi WhatsApp
+            </button>
+
+            {waDiag && (
+              <div
+                style={{
+                  marginTop: 10,
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                {[
+                  { ok: waDiag.settingColumnOk, label: 'Kolom wa_auto_enabled di database' },
+                  { ok: waDiag.logColumnOk, label: 'Kolom wa_log di database' },
+                  { ok: waDiag.enabled === true, label: waDiag.enabled === true ? 'Toggle WA otomatis: Aktif' : 'Toggle WA otomatis: Nonaktif (nyalakan dulu)' },
+                  { ok: waDiag.apiOk, label: 'Endpoint /api/send-wa terpasang' },
+                ].map((row) => (
+                  <div key={row.label} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.78125rem', color: row.ok ? '#15803d' : '#dc2626', fontWeight: 500 }}>
+                    {row.ok
+                      ? <CheckCircle size={14} strokeWidth={1.75} />
+                      : <AlertCircle size={14} strokeWidth={1.75} />}
+                    {row.label}
+                  </div>
+                ))}
+                {waDiag.messages.length > 0 && (
+                  <p style={{ fontSize: '0.71875rem', color: '#991b1b', lineHeight: 1.5, marginTop: 4, wordBreak: 'break-word' }}>
+                    {waDiag.messages.join(' | ')}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Tes Kirim WA */}
