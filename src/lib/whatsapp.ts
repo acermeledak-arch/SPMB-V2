@@ -1,0 +1,257 @@
+import { supabase } from '@/lib/supabase'
+import { formatIndonesianFullDate, extractQueueNumberFromReg } from '@/lib/queueSync'
+import type { JalurPendaftaran, WaLog } from '@/types'
+
+export const MAX_AUTO_WA_PER_STUDENT = 3
+
+export type WaSlot = 'daftar' | 'verifikasi' | 'kelulusan'
+
+export interface WaSendResult {
+  ok: boolean
+  skipped?: boolean
+  reason?: string
+  waLog?: WaLog
+}
+
+const JALUR_NAMES: Record<string, string> = {
+  domisili: 'Domisili',
+  prestasi: 'Prestasi',
+  afirmasi: 'Afirmasi',
+  mutasi: 'Mutasi',
+}
+
+const GREETINGS = [
+  'Assalamu\'alaikum Bapak/Ibu',
+  'Yth. Orang Tua/Wali dari ananda',
+  'Halo Bapak/Ibu Orang Tua/Wali',
+]
+
+function pickGreeting(seed: string): string {
+  let hash = 0
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0
+  }
+  return GREETINGS[hash % GREETINGS.length]
+}
+
+function getStatusUrl(): string {
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return `${window.location.origin}/status`
+  }
+  return '/status'
+}
+
+export function normalizeWaLog(raw?: WaLog | null): Required<WaLog> {
+  const daftar = raw?.daftar_sent_at ?? null
+  const verifikasi = raw?.verifikasi_sent_at ?? null
+  const kelulusan = raw?.kelulusan_sent_at ?? null
+  const slotCount = [daftar, verifikasi, kelulusan].filter(Boolean).length
+  const storedCount = typeof raw?.count === 'number' && Number.isFinite(raw.count) ? raw.count : 0
+  return {
+    count: Math.max(storedCount, slotCount),
+    daftar_sent_at: daftar,
+    verifikasi_sent_at: verifikasi,
+    kelulusan_sent_at: kelulusan,
+  }
+}
+
+export function canSendSlot(rawLog: WaLog | null | undefined, slot: WaSlot): { allowed: boolean; reason?: string } {
+  const log = normalizeWaLog(rawLog)
+  if (log.count >= MAX_AUTO_WA_PER_STUDENT) {
+    return { allowed: false, reason: `Sudah mencapai batas maksimal ${MAX_AUTO_WA_PER_STUDENT} pesan WA otomatis.` }
+  }
+  if (slot === 'daftar' && log.daftar_sent_at) {
+    return { allowed: false, reason: 'Pesan konfirmasi pendaftaran sudah pernah dikirim.' }
+  }
+  if (slot === 'verifikasi' && log.verifikasi_sent_at) {
+    return { allowed: false, reason: 'Pesan hasil verifikasi sudah pernah dikirim.' }
+  }
+  if (slot === 'kelulusan' && log.kelulusan_sent_at) {
+    return { allowed: false, reason: 'Pesan kelulusan & antrian sudah pernah dikirim.' }
+  }
+  return { allowed: true }
+}
+
+async function callSendWaApi(phone: string, message: string): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch('/api/send-wa', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone, message }),
+    })
+
+    const contentType = res.headers.get('content-type') || ''
+    if (!contentType.includes('application/json')) {
+      return {
+        ok: false,
+        error: 'Endpoint /api/send-wa hanya aktif di server Vercel (tidak aktif pada Vite dev lokal).',
+      }
+    }
+
+    const data = (await res.json()) as { ok?: boolean; error?: string }
+    if (!res.ok || !data?.ok) {
+      return { ok: false, error: data?.error || `Gagal mengirim WA (HTTP ${res.status}).` }
+    }
+    return { ok: true }
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Gagal terhubung ke layanan WhatsApp.',
+    }
+  }
+}
+
+/**
+ * Mengirim pesan WA otomatis ke 1 siswa untuk slot tertentu ('daftar' | 'verifikasi' | 'kelulusan')
+ * dengan kunci keras maks. 3 pesan per siswa & anti-dobel di kolom registrations.wa_log.
+ */
+async function sendLockedStudentWa(params: {
+  registrationId: string
+  phone: string
+  slot: WaSlot
+  message: string
+  knownWaLog?: WaLog | null
+}): Promise<WaSendResult> {
+  if (!params.phone.trim()) {
+    return { ok: false, skipped: true, reason: 'Nomor HP pendaftar kosong.' }
+  }
+
+  // Ambil wa_log terbaru dari DB agar benar-benar anti-dobel lintas tab/perangkat
+  let currentLog: WaLog | null | undefined = params.knownWaLog
+  const { data: row } = await supabase
+    .from('registrations')
+    .select('wa_log')
+    .eq('id', params.registrationId)
+    .maybeSingle()
+
+  if (row && typeof row.wa_log === 'object') {
+    currentLog = row.wa_log as WaLog | null
+  }
+
+  const check = canSendSlot(currentLog, params.slot)
+  if (!check.allowed) {
+    return { ok: false, skipped: true, reason: check.reason, waLog: normalizeWaLog(currentLog) }
+  }
+
+  const sendRes = await callSendWaApi(params.phone, params.message)
+  if (!sendRes.ok) {
+    return { ok: false, reason: sendRes.error }
+  }
+
+  const nowIso = new Date().toISOString()
+  const prev = normalizeWaLog(currentLog)
+  const nextLog: Required<WaLog> = {
+    ...prev,
+    count: prev.count + 1,
+    daftar_sent_at: params.slot === 'daftar' ? nowIso : prev.daftar_sent_at,
+    verifikasi_sent_at: params.slot === 'verifikasi' ? nowIso : prev.verifikasi_sent_at,
+    kelulusan_sent_at: params.slot === 'kelulusan' ? nowIso : prev.kelulusan_sent_at,
+  }
+
+  await supabase
+    .from('registrations')
+    .update({ wa_log: nextLog })
+    .eq('id', params.registrationId)
+
+  return { ok: true, waLog: nextLog }
+}
+
+// ─── Slot 1: Pendaftaran Berhasil ─────────────────────────────────────────────
+
+export async function sendDaftarWa(params: {
+  registrationId: string
+  registrationNumber: string
+  namaLengkap: string
+  phone: string
+  jalur?: JalurPendaftaran | string
+  studentUploadEnabled?: boolean
+  knownWaLog?: WaLog | null
+}): Promise<WaSendResult> {
+  const greeting = pickGreeting(params.registrationNumber + params.namaLengkap)
+  const jalurLabel = params.jalur ? (JALUR_NAMES[params.jalur] ?? params.jalur) : 'SPMB'
+  const berkasNote = params.studentUploadEnabled === false
+    ? '\n\nMohon siapkan berkas fisik asli saat jadwal verifikasi atau daftar ulang di sekolah.'
+    : ''
+
+  const message =
+    `${greeting}, pendaftaran calon peserta didik atas nama *${params.namaLengkap}* di *SMP Negeri 2 Kusan Hilir* telah tercatat.\n\n` +
+    `• No. Pendaftaran: *${params.registrationNumber}*\n` +
+    `• Jalur: *${jalurLabel}*\n` +
+    `• Status: Menunggu verifikasi panitia${berkasNote}\n\n` +
+    `Simpan nomor pendaftaran ini dan pantau status secara berkala di:\n${getStatusUrl()}`
+
+  return sendLockedStudentWa({
+    registrationId: params.registrationId,
+    phone: params.phone,
+    slot: 'daftar',
+    message,
+    knownWaLog: params.knownWaLog,
+  })
+}
+
+// ─── Slot 2: Berkas Terverifikasi (Hanya Verified; Ditolak dihubungi pribadi) ─
+
+export async function sendVerifikasiWa(params: {
+  registrationId: string
+  registrationNumber: string
+  namaLengkap: string
+  phone: string
+  knownWaLog?: WaLog | null
+}): Promise<WaSendResult> {
+  const greeting = pickGreeting(params.namaLengkap + params.registrationNumber)
+  const message =
+    `${greeting}, berkas pendaftaran atas nama *${params.namaLengkap}* (*${params.registrationNumber}*) telah *diverifikasi dan disetujui* oleh panitia SPMB SMP Negeri 2 Kusan Hilir.\n\n` +
+    `Silakan pantau pengumuman kelulusan secara berkala di:\n${getStatusUrl()}`
+
+  return sendLockedStudentWa({
+    registrationId: params.registrationId,
+    phone: params.phone,
+    slot: 'verifikasi',
+    message,
+    knownWaLog: params.knownWaLog,
+  })
+}
+
+// ─── Slot 3: Kelulusan & Jadwal Daftar Ulang (Khusus Siswa Lulus) ─────────────
+
+export async function sendKelulusanWa(params: {
+  registrationId: string
+  registrationNumber: string
+  namaLengkap: string
+  phone: string
+  academicYear: string
+  nomorAntrian?: string | null
+  jadwalTanggal?: string | null
+  knownWaLog?: WaLog | null
+}): Promise<WaSendResult> {
+  const greeting = pickGreeting(params.registrationId + params.namaLengkap)
+  const queueNo = params.nomorAntrian || extractQueueNumberFromReg(params.registrationNumber)
+  const jadwalLine = params.jadwalTanggal
+    ? `• Hari & Tanggal: *${formatIndonesianFullDate(params.jadwalTanggal)}*\n`
+    : ''
+
+  const message =
+    `${greeting}, selamat! *${params.namaLengkap}* (*${params.registrationNumber}*) dinyatakan *LULUS* seleksi SPMB SMP Negeri 2 Kusan Hilir Tahun Ajaran ${params.academicYear}.\n\n` +
+    `• Nomor Antrian Daftar Ulang: *${queueNo}*\n` +
+    `${jadwalLine}` +
+    `• Lokasi: SMP Negeri 2 Kusan Hilir\n\n` +
+    `Mohon hadir sesuai jadwal dengan membawa berkas asli. Info lengkap:\n${getStatusUrl()}`
+
+  return sendLockedStudentWa({
+    registrationId: params.registrationId,
+    phone: params.phone,
+    slot: 'kelulusan',
+    message,
+    knownWaLog: params.knownWaLog,
+  })
+}
+
+// ─── Uji Koneksi Fonnte (dari Admin -> Sistem) ────────────────────────────────
+
+export async function sendTestWa(phone: string): Promise<{ ok: boolean; error?: string }> {
+  const timestamp = new Date().toLocaleString('id-ID', { timeZone: 'Asia/Makassar' })
+  const message =
+    `Halo Panitia! Ini adalah pesan uji coba otomatis dari sistem *SPMB Online SMP Negeri 2 Kusan Hilir*.\n\n` +
+    `Koneksi Fonnte aktif dan siap digunakan.\nWaktu uji: ${timestamp} WITA`
+  return callSendWaApi(phone, message)
+}

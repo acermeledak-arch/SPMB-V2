@@ -8,7 +8,15 @@ import type { SystemState, JalurPendaftaran } from '@/types'
  * dari tabel system_settings Supabase secara realtime.
  */
 export default function SystemProvider({ children }: { children: React.ReactNode }) {
-  const { setState, setAcademicYear, setQuota, setActiveJalur, setStudentUploadEnabled, setReRegistrationDates } = useSystemStore()
+  const {
+    setState,
+    setAcademicYear,
+    setQuota,
+    setActiveJalur,
+    setStudentUploadEnabled,
+    setWaAutoEnabled,
+    setReRegistrationDates,
+  } = useSystemStore()
 
   useEffect(() => {
     if (!isSupabaseConfigured) return
@@ -29,6 +37,9 @@ export default function SystemProvider({ children }: { children: React.ReactNode
         }
         if (typeof data.student_upload_enabled === 'boolean') {
           setStudentUploadEnabled(data.student_upload_enabled)
+        }
+        if (typeof data.wa_auto_enabled === 'boolean') {
+          setWaAutoEnabled(data.wa_auto_enabled)
         }
         setReRegistrationDates(
           (data.re_registration_start as string | null) ?? null,
@@ -53,7 +64,7 @@ export default function SystemProvider({ children }: { children: React.ReactNode
     return () => {
       supabase.removeChannel(channel)
     }
-  }, [setState, setAcademicYear, setQuota, setActiveJalur, setStudentUploadEnabled, setReRegistrationDates])
+  }, [setState, setAcademicYear, setQuota, setActiveJalur, setStudentUploadEnabled, setWaAutoEnabled, setReRegistrationDates])
 
   return <>{children}</>
 }

@@ -13,6 +13,7 @@ import { useDocumentTypes, getDocLabel } from '@/hooks/useDocumentTypes'
 import { compressImage } from '@/lib/utils'
 import { uploadToGDrive } from '@/lib/gas'
 import { printBuktiPendaftaran } from '@/lib/printBuktiPendaftaran'
+import { sendDaftarWa, sendVerifikasiWa } from '@/lib/whatsapp'
 import DocumentScannerModal from '@/components/DocumentScannerModal'
 import BulkDocUploadModal from '@/components/admin/BulkDocUploadModal'
 import AdminRegistrationFormModal, { type AdminRegistrationSubmitPayload } from '@/components/admin/AdminRegistrationFormModal'
@@ -1756,7 +1757,7 @@ function FilterSheet({ filterStatus, filterJalur, onStatus, onJalur, onClose }: 
 // ─── Main ─────────────────────────────────────────────────────────────────────
 
 export default function VerifikasiPage() {
-  const { academicYear } = useSystemStore()
+  const { academicYear, studentUploadEnabled, waAutoEnabled } = useSystemStore()
   const {
     registrations, loading, error, refresh,
     verifyRegistration, rejectRegistration, resetStatusToSubmitted, deleteRegistration,
@@ -1839,11 +1840,30 @@ export default function VerifikasiPage() {
 
   const handleVerify = async () => {
     if (!selected) return
+    const targetReg = selected
     setSaving(true)
-    const { error: err } = await verifyRegistration(selected.id)
+    const { error: err } = await verifyRegistration(targetReg.id)
     setSaving(false)
-    if (!err) { showToast('Berkas berhasil diverifikasi', 'success'); setSelected(null) }
-    else showToast('Gagal: ' + err, 'error')
+    if (!err) {
+      setSelected(null)
+      if (waAutoEnabled) {
+        const phone = targetReg.data_diri?.no_hp ?? targetReg.no_hp ?? ''
+        const nama = targetReg.data_diri?.nama_lengkap ?? targetReg.nama_lengkap ?? 'Peserta'
+        const regNo = targetReg.registration_number ?? ''
+        if (phone && regNo) {
+          void sendVerifikasiWa({
+            registrationId: targetReg.id,
+            registrationNumber: regNo,
+            namaLengkap: nama,
+            phone,
+            knownWaLog: targetReg.wa_log,
+          })
+        }
+      }
+      showToast('Berkas berhasil diverifikasi', 'success')
+    } else {
+      showToast('Gagal: ' + err, 'error')
+    }
   }
 
   const handleReject = async (reason: string) => {
@@ -2051,6 +2071,18 @@ export default function VerifikasiPage() {
         `Pendaftar manual berhasil disimpan (${registration_number ?? 'SPMB'})`,
         'success'
       )
+      // Kirim WA Slot 1 (konfirmasi pendaftaran) secara non-blocking jika WA otomatis aktif
+      if (waAutoEnabled && created?.id && registration_number && payload.data_diri.no_hp) {
+        void sendDaftarWa({
+          registrationId: created.id,
+          registrationNumber: registration_number,
+          namaLengkap: payload.data_diri.nama_lengkap,
+          phone: payload.data_diri.no_hp,
+          jalur: payload.jalur_data?.jalur,
+          studentUploadEnabled,
+          knownWaLog: created.wa_log,
+        })
+      }
       // Langsung buka detail pendaftar baru pada tab Dokumen agar panitia bisa langsung scan/unggah berkas fisiknya
       if (created) {
         setDetailInitialTab('dokumen')

@@ -4,6 +4,7 @@ import { useWizardStore, useSystemStore } from '@/store'
 import { supabase, isSupabaseConfigured } from '@/lib/supabase'
 import { useDocumentTypes } from '@/hooks/useDocumentTypes'
 import { deleteFromGDrive } from '@/lib/gas'
+import { sendDaftarWa } from '@/lib/whatsapp'
 import {
   CheckCircle2, Loader2, AlertCircle, AlertTriangle,
   SearchCheck, Copy, Check, ChevronLeft,
@@ -16,7 +17,7 @@ type SubmitState = 'idle' | 'saving' | 'done' | 'error'
 
 export default function StepSubmit({ onBack }: Props) {
   const navigate = useNavigate()
-  const { academicYear, studentUploadEnabled } = useSystemStore()
+  const { academicYear, studentUploadEnabled, waAutoEnabled } = useSystemStore()
   const { registration, uploadedDocs, setLastRegistrationNumber, reset } = useWizardStore()
   const selectedJalur = registration.jalur_data?.jalur
   const { types: activeTypes } = useDocumentTypes({ onlyActive: true, jalur: selectedJalur })
@@ -98,13 +99,25 @@ export default function StepSubmit({ onBack }: Props) {
 
       if (rpcError) throw new Error(rpcError.message)
 
-      const result = data as { success?: boolean; registration_number?: string; error?: string } | null
+      const result = data as { success?: boolean; id?: string; registration_number?: string; error?: string } | null
       if (!result?.success || !result.registration_number) {
         throw new Error(result?.error ?? 'Gagal menyimpan pendaftaran. Silakan coba lagi.')
       }
 
       if (orphanedDocs.length > 0) {
         Promise.allSettled(orphanedDocs.map((d) => deleteFromGDrive(d.file_id!)))
+      }
+
+      // Kirim WA konfirmasi pendaftaran secara non-blocking (Slot 1 dari maks. 3 pesan)
+      if (waAutoEnabled && result.id && registration.data_diri.no_hp) {
+        void sendDaftarWa({
+          registrationId: result.id,
+          registrationNumber: result.registration_number,
+          namaLengkap: registration.data_diri.nama_lengkap,
+          phone: registration.data_diri.no_hp,
+          jalur: registration.jalur_data?.jalur,
+          studentUploadEnabled,
+        })
       }
 
       // Simpan nomor pendaftaran agar /status langsung menampilkan data pendaftar ini

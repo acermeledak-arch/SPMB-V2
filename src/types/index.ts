@@ -19,6 +19,7 @@ export interface SystemSettings {
   active_jalur?: JalurPendaftaran[]
   student_upload_enabled?: boolean
   re_registration_daily_quota?: number
+  wa_auto_enabled?: boolean
   registration_start?: string
   registration_end?: string
   re_registration_start?: string
@@ -149,6 +150,13 @@ export interface UploadedDokumenDraft {
   mime_type: string
 }
 
+export interface WaLog {
+  count?: number
+  daftar_sent_at?: string | null
+  verifikasi_sent_at?: string | null
+  kelulusan_sent_at?: string | null
+}
+
 // ---------- Data Pendaftaran Lengkap ----------
 export interface Registration {
   id: string
@@ -167,6 +175,7 @@ export interface Registration {
   verified_at?: string
   verified_by?: string
   rejection_reason?: string
+  wa_log?: WaLog | null
   created_at: string
   updated_at: string
 }

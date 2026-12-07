@@ -37,6 +37,7 @@ interface SystemStore {
   quota: number
   activeJalur: JalurPendaftaran[]
   studentUploadEnabled: boolean
+  waAutoEnabled: boolean
   reRegistrationStart: string | null
   reRegistrationEnd: string | null
   setState: (state: SystemState) => void
@@ -44,6 +45,7 @@ interface SystemStore {
   setQuota: (quota: number) => void
   setActiveJalur: (jalur: JalurPendaftaran[]) => void
   setStudentUploadEnabled: (enabled: boolean) => void
+  setWaAutoEnabled: (enabled: boolean) => void
   setReRegistrationDates: (start: string | null, end: string | null) => void
 }
 
@@ -55,6 +57,7 @@ export const useSystemStore = create<SystemStore>()(
       quota: 160,
       activeJalur: ['domisili', 'prestasi', 'afirmasi', 'mutasi'],
       studentUploadEnabled: true,
+      waAutoEnabled: false,
       reRegistrationStart: null,
       reRegistrationEnd: null,
       setState: (state) => set({ state }),
@@ -62,6 +65,7 @@ export const useSystemStore = create<SystemStore>()(
       setQuota: (quota) => set({ quota }),
       setActiveJalur: (activeJalur) => set({ activeJalur }),
       setStudentUploadEnabled: (studentUploadEnabled) => set({ studentUploadEnabled }),
+      setWaAutoEnabled: (waAutoEnabled) => set({ waAutoEnabled }),
       setReRegistrationDates: (reRegistrationStart, reRegistrationEnd) =>
         set({ reRegistrationStart, reRegistrationEnd }),
     }),

@@ -4,13 +4,14 @@ import {
   Settings2, Activity, Calendar, Users, ChevronRight,
   CheckCircle, AlertCircle, Save, RefreshCw, Info, KeyRound,
   MapPin, Trophy, Heart, ArrowLeftRight, FileUp, ScanLine,
-  RotateCcw, Trash2, AlertTriangle
+  RotateCcw, Trash2, AlertTriangle, MessageSquare, Send
 } from 'lucide-react'
 import { useSystemStore } from '@/store'
 import { useSystemSettings } from '@/hooks/useAdminData'
 import { changeAdminPin } from '@/lib/adminAuth'
 import { supabase } from '@/lib/supabase'
 import { syncLulusQueue, formatIndonesianFullDate } from '@/lib/queueSync'
+import { sendTestWa } from '@/lib/whatsapp'
 import type { SystemState, JalurPendaftaran } from '@/types'
 
 const JALUR_ITEMS: { key: JalurPendaftaran; label: string; desc: string; icon: typeof MapPin }[] = [
@@ -74,6 +75,8 @@ export default function SystemStatePage() {
     setActiveJalur: setStoreActiveJalur,
     studentUploadEnabled: storeStudentUpload,
     setStudentUploadEnabled: setStoreStudentUpload,
+    waAutoEnabled: storeWaAuto,
+    setWaAutoEnabled: setStoreWaAuto,
     setReRegistrationDates,
   } = useSystemStore()
   const { settings, loading, updateSettings, refresh } = useSystemSettings()
@@ -93,6 +96,10 @@ export default function SystemStatePage() {
   const [resetStartNum, setResetStartNum] = useState('1')
   const [resetPin, setResetPin] = useState('')
   const [resettingCounter, setResettingCounter] = useState(false)
+
+  // Tes kirim WhatsApp Fonnte
+  const [testWaPhone, setTestWaPhone] = useState('')
+  const [sendingTestWa, setSendingTestWa] = useState(false)
 
   // Local editable fields
   const [quota, setQuota] = useState('')
@@ -188,6 +195,45 @@ export default function SystemStatePage() {
     } else {
       setStoreStudentUpload(isStudentUploadEnabled)
       showToast('Gagal menyimpan mode dokumen: ' + error, 'error')
+    }
+  }
+
+  const isWaAutoEnabled =
+    typeof settings?.wa_auto_enabled === 'boolean'
+      ? settings.wa_auto_enabled
+      : storeWaAuto
+
+  const handleToggleWaAuto = async () => {
+    const next = !isWaAutoEnabled
+    setStoreWaAuto(next)
+    const { error } = await updateSettings({ wa_auto_enabled: next, updated_by: 'admin' })
+    if (!error) {
+      showToast(
+        next
+          ? 'Notifikasi WhatsApp otomatis diaktifkan (maks. 3 pesan/siswa)'
+          : 'Notifikasi WhatsApp otomatis dimatikan',
+        'success'
+      )
+    } else {
+      setStoreWaAuto(isWaAutoEnabled)
+      showToast('Gagal menyimpan pengaturan WA: ' + error, 'error')
+    }
+  }
+
+  const handleSendTestWa = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const cleanPhone = testWaPhone.replace(/\D/g, '')
+    if (cleanPhone.length < 9) {
+      showToast('Masukkan nomor WhatsApp tujuan yang valid (08xxx)', 'error')
+      return
+    }
+    setSendingTestWa(true)
+    const res = await sendTestWa(cleanPhone)
+    setSendingTestWa(false)
+    if (res.ok) {
+      showToast('Pesan uji coba WhatsApp berhasil dikirim via Fonnte', 'success')
+    } else {
+      showToast(res.error ?? 'Gagal mengirim pesan uji coba WA', 'error')
     }
   }
 
@@ -777,6 +823,169 @@ export default function SystemStatePage() {
               />
             </div>
           </div>
+        </section>
+
+        {/* ─ Notifikasi WhatsApp Otomatis (Fonnte) ──────────────────────────── */}
+        <section
+          style={{
+            background: '#ffffff',
+            border: '1px solid #e2e8f0',
+            borderRadius: 12,
+            padding: 20,
+            boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14, gap: 12 }}>
+            <div>
+              <h2 style={{ fontWeight: 600, fontSize: '0.9375rem', color: '#0f172a' }}>
+                Notifikasi WhatsApp otomatis (Fonnte)
+              </h2>
+              <p style={{ fontSize: '0.8125rem', color: '#64748b', marginTop: 2 }}>
+                Terkunci maks. 3 pesan/siswa: (1) Daftar, (2) Terverifikasi, (3) Kelulusan khusus siswa Lulus
+              </p>
+            </div>
+            <span
+              style={{
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                padding: '3px 10px',
+                borderRadius: 999,
+                background: isWaAutoEnabled ? '#f0fdf4' : '#f8fafc',
+                border: `1px solid ${isWaAutoEnabled ? '#bbf7d0' : '#e2e8f0'}`,
+                color: isWaAutoEnabled ? '#15803d' : '#64748b',
+                flexShrink: 0,
+              }}
+            >
+              {isWaAutoEnabled ? 'Aktif' : 'Nonaktif'}
+            </span>
+          </div>
+
+          <div
+            onClick={handleToggleWaAuto}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                void handleToggleWaAuto()
+              }
+            }}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              padding: '14px',
+              borderRadius: 10,
+              background: isWaAutoEnabled ? '#ffffff' : '#f8fafc',
+              border: `1px solid ${isWaAutoEnabled ? '#bbf7d0' : '#e2e8f0'}`,
+              cursor: 'pointer',
+              marginBottom: 14,
+              transition: 'border-color 0.15s ease-out, background 0.15s ease-out',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, minWidth: 0 }}>
+              <div
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 8,
+                  background: isWaAutoEnabled ? '#f0fdf4' : '#f1f5f9',
+                  border: `1px solid ${isWaAutoEnabled ? '#bbf7d0' : '#e2e8f0'}`,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <MessageSquare size={17} strokeWidth={1.75} color={isWaAutoEnabled ? '#15803d' : '#64748b'} />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <p style={{ fontSize: '0.875rem', fontWeight: 600, color: '#0f172a' }}>
+                  {isWaAutoEnabled
+                    ? 'Pengiriman WA otomatis aktif'
+                    : 'Pengiriman WA otomatis dimatikan'}
+                </p>
+                <p style={{ fontSize: '0.75rem', color: '#475569', marginTop: 4, lineHeight: 1.5 }}>
+                  Memerlukan Environment Variable <code style={{ background: '#f1f5f9', padding: '1px 5px', borderRadius: 4 }}>FONNTE_TOKEN</code> di Vercel. Siswa yang ditolak tidak dikirimi pesan otomatis (dihubungi pribadi oleh panitia).
+                </p>
+              </div>
+            </div>
+
+            {/* Switch Toggle */}
+            <div
+              style={{
+                width: 44,
+                height: 24,
+                borderRadius: 999,
+                padding: 2,
+                background: isWaAutoEnabled ? '#15803d' : '#cbd5e1',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: isWaAutoEnabled ? 'flex-end' : 'flex-start',
+                flexShrink: 0,
+                transition: 'background 0.18s ease-out',
+              }}
+            >
+              <span
+                style={{
+                  width: 20,
+                  height: 20,
+                  borderRadius: '50%',
+                  background: '#ffffff',
+                  boxShadow: '0 1px 2px rgba(15, 23, 42, 0.2)',
+                }}
+              />
+            </div>
+          </div>
+
+          {/* Tes Kirim WA */}
+          <form
+            onSubmit={handleSendTestWa}
+            style={{
+              background: '#f8fafc',
+              border: '1px solid #e2e8f0',
+              borderRadius: 10,
+              padding: 12,
+            }}
+          >
+            <label style={{ fontSize: '0.75rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: 6 }}>
+              Uji koneksi Fonnte (kirim pesan tes ke nomor Anda)
+            </label>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input
+                type="tel"
+                inputMode="numeric"
+                value={testWaPhone}
+                onChange={(e) => setTestWaPhone(e.target.value.replace(/\D/g, '').slice(0, 14))}
+                placeholder="08xxxxxxxxxx"
+                style={{ flex: 1, padding: '9px 12px', fontSize: '0.875rem', fontVariantNumeric: 'tabular-nums' }}
+              />
+              <button
+                type="submit"
+                disabled={sendingTestWa || !testWaPhone.trim()}
+                style={{
+                  padding: '0 14px',
+                  borderRadius: 10,
+                  border: 'none',
+                  background: sendingTestWa || !testWaPhone.trim() ? '#cbd5e1' : '#1a56db',
+                  color: '#ffffff',
+                  fontSize: '0.8125rem',
+                  fontWeight: 600,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  cursor: sendingTestWa || !testWaPhone.trim() ? 'not-allowed' : 'pointer',
+                  flexShrink: 0,
+                }}
+              >
+                {sendingTestWa
+                  ? <RefreshCw size={14} strokeWidth={1.75} style={{ animation: 'spin 1s linear infinite' }} />
+                  : <Send size={14} strokeWidth={1.75} />}
+                Tes kirim
+              </button>
+            </div>
+          </form>
         </section>
 
         {/* ─ Kuota & Jadwal ─────────────────────────────────────────────────── */}

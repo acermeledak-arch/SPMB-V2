@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS public.system_settings (
   active_jalur                TEXT[] NOT NULL DEFAULT ARRAY['domisili','prestasi','afirmasi','mutasi'],
   student_upload_enabled      BOOLEAN NOT NULL DEFAULT TRUE,
   re_registration_daily_quota INTEGER NOT NULL DEFAULT 0,
+  wa_auto_enabled             BOOLEAN NOT NULL DEFAULT FALSE,
   registration_start          TIMESTAMPTZ,
   registration_end            TIMESTAMPTZ,
   re_registration_start       TIMESTAMPTZ,
@@ -56,6 +57,8 @@ ALTER TABLE public.system_settings
   ADD COLUMN IF NOT EXISTS student_upload_enabled BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE public.system_settings
   ADD COLUMN IF NOT EXISTS re_registration_daily_quota INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE public.system_settings
+  ADD COLUMN IF NOT EXISTS wa_auto_enabled BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- Seed 1 baris awal hanya jika tabel masih kosong
 INSERT INTO public.system_settings (academic_year, state, registration_quota)
@@ -89,6 +92,7 @@ CREATE TABLE IF NOT EXISTS public.registrations (
   verified_at         TIMESTAMPTZ,
   verified_by         TEXT,
   rejection_reason    TEXT,
+  wa_log              JSONB NOT NULL DEFAULT '{}'::jsonb,
 
   created_at          TIMESTAMPTZ DEFAULT NOW(),
   updated_at          TIMESTAMPTZ DEFAULT NOW(),
@@ -96,6 +100,9 @@ CREATE TABLE IF NOT EXISTS public.registrations (
   -- Cegah duplikasi NISN dalam satu tahun ajaran
   UNIQUE (nisn, academic_year)
 );
+
+ALTER TABLE public.registrations
+  ADD COLUMN IF NOT EXISTS wa_log JSONB NOT NULL DEFAULT '{}'::jsonb;
 
 CREATE INDEX IF NOT EXISTS idx_registrations_number ON public.registrations (registration_number);
 CREATE INDEX IF NOT EXISTS idx_registrations_nisn   ON public.registrations (nisn);

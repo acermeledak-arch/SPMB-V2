@@ -1,12 +1,16 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Megaphone, Plus, Trash2, ToggleLeft, ToggleRight,
   CheckCircle, XCircle, AlertCircle, RefreshCw, X,
-  Trophy, Users, Info, AlertTriangle, Bell
+  Trophy, Users, Info, AlertTriangle, Bell,
+  MessageSquare, Send, Pause, Play, Clock
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
-import type { Announcement } from '@/types'
+import { useSystemStore } from '@/store'
+import { extractQueueNumberFromReg } from '@/lib/queueSync'
+import { canSendSlot, normalizeWaLog, sendKelulusanWa } from '@/lib/whatsapp'
+import type { Announcement, WaLog } from '@/types'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -20,6 +24,17 @@ interface KelulusanRow {
   nama: string
   jalur: string
   reg_number: string
+  phone: string
+  wa_log: Required<WaLog>
+  nomor_antrian: string
+  jadwal_tanggal: string | null
+}
+
+function formatMmSs(totalSec: number): string {
+  const s = Math.max(0, Math.floor(totalSec))
+  const mm = String(Math.floor(s / 60)).padStart(2, '0')
+  const ss = String(s % 60).padStart(2, '0')
+  return `${mm}:${ss}`
 }
 
 const TYPE_CONFIG: Record<AnnouncementType, { label: string; color: string; bg: string; border: string; icon: typeof Info }> = {
@@ -242,6 +257,7 @@ function AddModal({ onClose, onSave }: { onClose: () => void; onSave: () => void
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export default function AnnouncementPage() {
+  const { academicYear, waAutoEnabled, reRegistrationStart } = useSystemStore()
   const [tab, setTab] = useState<Tab>('pengumuman')
   const [announcements, setAnnouncements] = useState<Announcement[]>([])
   const [kelulusan, setKelulusan] = useState<KelulusanRow[]>([])
@@ -249,6 +265,26 @@ export default function AnnouncementPage() {
   const [savingRegId, setSavingRegId] = useState<string | null>(null)
   const [showAdd, setShowAdd] = useState(false)
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null)
+
+  // State Broadcast WA Kelulusan (Jeda 2 Lapis Anti-Blokir)
+  const [batchSize, setBatchSize] = useState(15)
+  const [groupRestMin, setGroupRestMin] = useState(5)
+  const [waRunning, setWaRunning] = useState(false)
+  const [waPaused, setWaPaused] = useState(false)
+  const [waPhaseLabel, setWaPhaseLabel] = useState('')
+  const [waCountdownSec, setWaCountdownSec] = useState(0)
+  const [waCurrentTarget, setWaCurrentTarget] = useState('')
+  const [waSessionStats, setWaSessionStats] = useState({ total: 0, done: 0, sent: 0, failed: 0 })
+  const [waLastError, setWaLastError] = useState<string | null>(null)
+
+  const waAbortRef = useRef(false)
+  const waPauseRef = useRef(false)
+
+  useEffect(() => {
+    return () => {
+      waAbortRef.current = true
+    }
+  }, [])
 
   const showToast = (msg: string, type: 'success' | 'error') => {
     setToast({ msg, type })
@@ -269,7 +305,7 @@ export default function AnnouncementPage() {
     setLoading(true)
     const { data: regs, error } = await supabase
       .from('registrations')
-      .select('id, registration_number, data_diri, jalur_data, kelulusan(*)')
+      .select('id, registration_number, no_hp, wa_log, data_diri, jalur_data, kelulusan(*), daftar_ulang(nomor_antrian, jadwal_tanggal)')
       .eq('status', 'verified')
       .order('created_at', { ascending: true })
 
@@ -280,20 +316,27 @@ export default function AnnouncementPage() {
     const rows: KelulusanRow[] = (regs ?? []).map((r: Record<string, unknown>) => {
       const rawK = r.kelulusan
       const k = (Array.isArray(rawK) ? rawK[0] : rawK) as { id?: string; status?: KelulusanRow['status'] } | null
-      const dd = r.data_diri as { nama_lengkap?: string } | null
+      const rawDu = r.daftar_ulang
+      const du = (Array.isArray(rawDu) ? rawDu[0] : rawDu) as { nomor_antrian?: string; jadwal_tanggal?: string } | null
+      const dd = r.data_diri as { nama_lengkap?: string; no_hp?: string } | null
       const jd = r.jalur_data as { jalur?: string } | null
+      const regNumber = (r.registration_number as string) ?? '—'
       return {
         id: k?.id ?? '',
         registration_id: r.id as string,
         status: k?.status ?? 'belum_diumumkan',
         nama: dd?.nama_lengkap ?? '—',
         jalur: jd?.jalur ?? '—',
-        reg_number: (r.registration_number as string) ?? '—',
+        reg_number: regNumber,
+        phone: dd?.no_hp ?? (r.no_hp as string) ?? '',
+        wa_log: normalizeWaLog(r.wa_log as WaLog | null),
+        nomor_antrian: du?.nomor_antrian ?? extractQueueNumberFromReg(regNumber),
+        jadwal_tanggal: du?.jadwal_tanggal ?? reRegistrationStart ?? null,
       }
     })
     setKelulusan(rows)
     setLoading(false)
-  }, [])
+  }, [reRegistrationStart])
 
   useEffect(() => { fetchAnnouncements() }, [fetchAnnouncements])
   useEffect(() => { if (tab === 'kelulusan') fetchKelulusan() }, [tab, fetchKelulusan])
@@ -359,8 +402,150 @@ export default function AnnouncementPage() {
     )
   }
 
-  const lulusCount = kelulusan.filter((k) => k.status === 'lulus').length
+  const lulusRows = kelulusan.filter((k) => k.status === 'lulus')
+  const lulusCount = lulusRows.length
   const tidakLulusCount = kelulusan.filter((k) => k.status === 'tidak_lulus').length
+  const lulusWaSentCount = lulusRows.filter((k) => Boolean(k.wa_log.kelulusan_sent_at)).length
+  const lulusWaPendingRows = lulusRows.filter(
+    (k) => Boolean(k.phone.trim()) && canSendSlot(k.wa_log, 'kelulusan').allowed
+  )
+
+  const sleepWithCountdown = async (seconds: number, label: string): Promise<boolean> => {
+    let remaining = seconds
+    setWaPhaseLabel(label)
+    setWaCountdownSec(remaining)
+    while (remaining > 0) {
+      if (waAbortRef.current) return false
+      if (waPauseRef.current) {
+        setWaPhaseLabel('Dijeda oleh panitia — klik Lanjutkan kapan saja')
+        await new Promise((r) => setTimeout(r, 300))
+        continue
+      }
+      setWaPhaseLabel(label)
+      setWaCountdownSec(remaining)
+      await new Promise((r) => setTimeout(r, 1000))
+      remaining--
+    }
+    setWaCountdownSec(0)
+    return !waAbortRef.current
+  }
+
+  const handleStartKelulusanWaBroadcast = async () => {
+    if (!waAutoEnabled) {
+      showToast('Aktifkan dulu Notifikasi WA Otomatis di menu Sistem', 'error')
+      return
+    }
+    const queue = [...lulusWaPendingRows]
+    if (queue.length === 0) {
+      showToast('Semua siswa Lulus sudah dikirimi WA kelulusan', 'success')
+      return
+    }
+
+    const safeBatchSize = Math.max(5, Math.min(50, Math.floor(batchSize) || 15))
+    const safeRestSec = Math.max(1, Math.min(30, Math.floor(groupRestMin) || 5)) * 60
+    const totalGroups = Math.ceil(queue.length / safeBatchSize)
+
+    waAbortRef.current = false
+    waPauseRef.current = false
+    setWaRunning(true)
+    setWaPaused(false)
+    setWaLastError(null)
+    setWaSessionStats({ total: queue.length, done: 0, sent: 0, failed: 0 })
+
+    let sent = 0
+    let failed = 0
+
+    for (let i = 0; i < queue.length; i++) {
+      // Tunggu jika dijeda
+      while (waPauseRef.current && !waAbortRef.current) {
+        setWaPhaseLabel('Dijeda oleh panitia — klik Lanjutkan kapan saja')
+        await new Promise((r) => setTimeout(r, 300))
+      }
+      if (waAbortRef.current) break
+
+      const row = queue[i]
+      const groupNo = Math.floor(i / safeBatchSize) + 1
+      setWaCurrentTarget(`${row.nama} (${row.reg_number})`)
+      setWaPhaseLabel(`Mengirim Kelompok ${groupNo}/${totalGroups} · siswa ke-${i + 1} dari ${queue.length}`)
+      setWaCountdownSec(0)
+
+      const res = await sendKelulusanWa({
+        registrationId: row.registration_id,
+        registrationNumber: row.reg_number,
+        namaLengkap: row.nama,
+        phone: row.phone,
+        academicYear,
+        nomorAntrian: row.nomor_antrian,
+        jadwalTanggal: row.jadwal_tanggal,
+        knownWaLog: row.wa_log,
+      })
+
+      if (res.ok) {
+        sent++
+        if (res.waLog) {
+          const updatedLog = normalizeWaLog(res.waLog)
+          setKelulusan((prev) =>
+            prev.map((item) =>
+              item.registration_id === row.registration_id
+                ? { ...item, wa_log: updatedLog }
+                : item
+            )
+          )
+        }
+      } else if (!res.skipped) {
+        failed++
+        setWaLastError(`${row.reg_number}: ${res.reason ?? 'Gagal mengirim'}`)
+      }
+
+      setWaSessionStats({ total: queue.length, done: i + 1, sent, failed })
+
+      // Selesai siswa terakhir -> tidak perlu tunggu lagi
+      if (i >= queue.length - 1 || waAbortRef.current) break
+
+      const isEndOfGroup = (i + 1) % safeBatchSize === 0
+      if (isEndOfGroup) {
+        const ok = await sleepWithCountdown(
+          safeRestSec,
+          `Istirahat antar kelompok (Kelompok ${groupNo}/${totalGroups} selesai)`
+        )
+        if (!ok) break
+      } else {
+        // Jeda acak 8–15 detik antar siswa di dalam kelompok
+        const randomDelay = 8 + Math.floor(Math.random() * 8)
+        const ok = await sleepWithCountdown(
+          randomDelay,
+          `Jeda aman ke siswa berikutnya (Kelompok ${groupNo}/${totalGroups})`
+        )
+        if (!ok) break
+      }
+    }
+
+    setWaRunning(false)
+    setWaPaused(false)
+    setWaCountdownSec(0)
+    setWaCurrentTarget('')
+    setWaPhaseLabel('')
+
+    if (waAbortRef.current) {
+      showToast(`Pengiriman WA dihentikan (${sent} terkirim, ${failed} gagal)`, 'error')
+    } else if (failed === 0) {
+      showToast(`Selesai! ${sent} pesan WA kelulusan berhasil dikirim`, 'success')
+    } else {
+      showToast(`Selesai: ${sent} terkirim, ${failed} gagal`, 'error')
+    }
+  }
+
+  const handleTogglePauseWa = () => {
+    const next = !waPauseRef.current
+    waPauseRef.current = next
+    setWaPaused(next)
+  }
+
+  const handleStopWa = () => {
+    waAbortRef.current = true
+    waPauseRef.current = false
+    setWaPaused(false)
+  }
 
   return (
     <div style={{ minHeight: '100dvh', background: '#f8fafc' }}>
@@ -637,6 +822,262 @@ export default function AnnouncementPage() {
               </div>
             )}
 
+            {/* Panel Kirim WA Kelulusan & Antrian (Khusus Siswa Lulus — Jeda 2 Lapis Anti-Blokir) */}
+            {lulusCount > 0 && (
+              <div
+                style={{
+                  background: '#ffffff',
+                  border: '1px solid #bfdbfe',
+                  borderRadius: 12,
+                  padding: 16,
+                  marginBottom: 16,
+                  boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10, marginBottom: 12 }}>
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+                    <div
+                      style={{
+                        width: 34,
+                        height: 34,
+                        borderRadius: 8,
+                        background: '#eff6ff',
+                        border: '1px solid #bfdbfe',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <MessageSquare size={16} strokeWidth={1.75} color="#1a56db" />
+                    </div>
+                    <div>
+                      <p style={{ fontSize: '0.875rem', fontWeight: 700, color: '#0f172a' }}>
+                        Kirim WA kelulusan & antrian (khusus siswa Lulus)
+                      </p>
+                      <p style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 2, lineHeight: 1.45 }}>
+                        Pesan #3 terkunci anti-dobel (maks. 3 pesan/siswa) · Jeda 2 lapis anti-blokir
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    style={{
+                      fontSize: '0.75rem',
+                      fontWeight: 600,
+                      padding: '2px 10px',
+                      borderRadius: 999,
+                      background: lulusWaPendingRows.length === 0 ? '#f0fdf4' : '#eff6ff',
+                      border: `1px solid ${lulusWaPendingRows.length === 0 ? '#bbf7d0' : '#bfdbfe'}`,
+                      color: lulusWaPendingRows.length === 0 ? '#15803d' : '#1e40af',
+                      fontVariantNumeric: 'tabular-nums',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {lulusWaSentCount}/{lulusCount} terkirim
+                  </span>
+                </div>
+
+                {!waAutoEnabled && (
+                  <div
+                    style={{
+                      background: '#fffbeb',
+                      border: '1px solid #fde68a',
+                      borderRadius: 8,
+                      padding: '8px 12px',
+                      marginBottom: 12,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}
+                  >
+                    <AlertCircle size={15} strokeWidth={1.75} color="#b45309" style={{ flexShrink: 0 }} />
+                    <p style={{ fontSize: '0.75rem', color: '#92400e', lineHeight: 1.45 }}>
+                      Notifikasi WA Otomatis masih <strong>Nonaktif</strong>. Aktifkan dulu di menu <strong>Admin → Sistem</strong> setelah memasang <code style={{ background: 'rgba(180,83,9,0.1)', padding: '1px 4px', borderRadius: 4 }}>FONNTE_TOKEN</code> di Vercel.
+                    </p>
+                  </div>
+                )}
+
+                {/* Pengaturan Jeda 2 Lapis */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 12 }}>
+                  <div>
+                    <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: '#475569', display: 'block', marginBottom: 4 }}>
+                      Siswa / kelompok
+                    </label>
+                    <input
+                      type="number"
+                      min={5}
+                      max={50}
+                      disabled={waRunning}
+                      value={batchSize}
+                      onChange={(e) => setBatchSize(Number(e.target.value) || 15)}
+                      style={{ padding: '7px 10px', fontSize: '0.8125rem', fontVariantNumeric: 'tabular-nums' }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: '#475569', display: 'block', marginBottom: 4 }}>
+                      Jeda / siswa
+                    </label>
+                    <input
+                      type="text"
+                      disabled
+                      value="8–15 dtk (acak)"
+                      style={{ padding: '7px 10px', fontSize: '0.75rem', background: '#f8fafc', color: '#475569' }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.6875rem', fontWeight: 600, color: '#475569', display: 'block', marginBottom: 4 }}>
+                      Istirahat (menit)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={30}
+                      disabled={waRunning}
+                      value={groupRestMin}
+                      onChange={(e) => setGroupRestMin(Number(e.target.value) || 5)}
+                      style={{ padding: '7px 10px', fontSize: '0.8125rem', fontVariantNumeric: 'tabular-nums' }}
+                    />
+                  </div>
+                </div>
+
+                {/* Progress Live Saat Berjalan */}
+                {waRunning && (
+                  <div
+                    style={{
+                      background: '#f8fafc',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: 10,
+                      padding: 12,
+                      marginBottom: 12,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                      <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#1e40af' }}>
+                        {waPhaseLabel}
+                      </span>
+                      {waCountdownSec > 0 && (
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            fontSize: '0.75rem',
+                            fontWeight: 700,
+                            color: '#b45309',
+                            background: '#fffbeb',
+                            border: '1px solid #fde68a',
+                            padding: '2px 8px',
+                            borderRadius: 999,
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          <Clock size={12} strokeWidth={2} />
+                          {formatMmSs(waCountdownSec)}
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ height: 6, background: '#e2e8f0', borderRadius: 999, overflow: 'hidden', marginBottom: 6 }}>
+                      <div
+                        style={{
+                          height: '100%',
+                          width: `${waSessionStats.total > 0 ? Math.round((waSessionStats.done / waSessionStats.total) * 100) : 0}%`,
+                          background: '#1a56db',
+                          transition: 'width 0.3s ease',
+                        }}
+                      />
+                    </div>
+                    <p style={{ fontSize: '0.75rem', color: '#475569', fontVariantNumeric: 'tabular-nums' }}>
+                      Progres: <strong>{waSessionStats.done}/{waSessionStats.total}</strong> · Terkirim: <strong style={{ color: '#15803d' }}>{waSessionStats.sent}</strong>
+                      {waSessionStats.failed > 0 && <> · Gagal: <strong style={{ color: '#dc2626' }}>{waSessionStats.failed}</strong></>}
+                      {waCurrentTarget && <> · {waCurrentTarget}</>}
+                    </p>
+                  </div>
+                )}
+
+                {waLastError && (
+                  <p style={{ fontSize: '0.75rem', color: '#dc2626', marginBottom: 10, lineHeight: 1.45 }}>
+                    Catatan terakhir gagal: {waLastError}
+                  </p>
+                )}
+
+                {/* Tombol Aksi */}
+                {!waRunning ? (
+                  <button
+                    type="button"
+                    disabled={!waAutoEnabled || lulusWaPendingRows.length === 0}
+                    onClick={handleStartKelulusanWaBroadcast}
+                    style={{
+                      width: '100%',
+                      height: 40,
+                      borderRadius: 10,
+                      border: 'none',
+                      background: !waAutoEnabled || lulusWaPendingRows.length === 0 ? '#cbd5e1' : '#1a56db',
+                      color: '#ffffff',
+                      fontSize: '0.8125rem',
+                      fontWeight: 600,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 8,
+                      cursor: !waAutoEnabled || lulusWaPendingRows.length === 0 ? 'not-allowed' : 'pointer',
+                    }}
+                  >
+                    <Send size={14} strokeWidth={1.75} />
+                    {lulusWaPendingRows.length > 0
+                      ? `Kirim WA ke ${lulusWaPendingRows.length} siswa Lulus (belum terkirim)`
+                      : 'Semua siswa Lulus sudah dikirimi WA'}
+                  </button>
+                ) : (
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      type="button"
+                      onClick={handleTogglePauseWa}
+                      style={{
+                        flex: 1,
+                        height: 40,
+                        borderRadius: 10,
+                        border: '1px solid #bfdbfe',
+                        background: '#eff6ff',
+                        color: '#1e40af',
+                        fontSize: '0.8125rem',
+                        fontWeight: 600,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 6,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {waPaused ? <Play size={14} strokeWidth={2} /> : <Pause size={14} strokeWidth={2} />}
+                      {waPaused ? 'Lanjutkan' : 'Jeda'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleStopWa}
+                      style={{
+                        flex: 1,
+                        height: 40,
+                        borderRadius: 10,
+                        border: '1px solid #fecaca',
+                        background: '#fef2f2',
+                        color: '#dc2626',
+                        fontSize: '0.8125rem',
+                        fontWeight: 600,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 6,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <XCircle size={14} strokeWidth={1.75} />
+                      Hentikan
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
             {loading ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {[1, 2, 3].map((i) => (
@@ -697,9 +1138,24 @@ export default function AnnouncementPage() {
                           >
                             {isLulus ? 'Lulus' : isTidakLulus ? 'Tidak lulus' : 'Belum diumumkan'}
                           </span>
+                          {isLulus && row.wa_log.kelulusan_sent_at && (
+                            <span
+                              style={{
+                                fontSize: '0.6875rem',
+                                fontWeight: 600,
+                                color: '#15803d',
+                                background: '#f0fdf4',
+                                border: '1px solid #bbf7d0',
+                                padding: '1px 7px',
+                                borderRadius: 999,
+                              }}
+                            >
+                              WA terkirim
+                            </span>
+                          )}
                         </div>
                         <p style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 3, fontVariantNumeric: 'tabular-nums', textTransform: 'capitalize' }}>
-                          {row.reg_number} · {row.jalur}
+                          {row.reg_number} · {row.jalur} · Antrian {row.nomor_antrian}
                         </p>
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
