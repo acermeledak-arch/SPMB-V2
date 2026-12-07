@@ -102,6 +102,26 @@ async function callSendWaApi(phone: string, message: string): Promise<{ ok: bool
 }
 
 /**
+ * Cek langsung ke tabel system_settings apakah fitur WA otomatis sedang aktif,
+ * agar tidak pernah tertahan cache localStorage di perangkat siswa/admin.
+ */
+export async function isWaAutoEnabledLive(fallback = false): Promise<boolean> {
+  try {
+    const { data, error } = await supabase
+      .from('system_settings')
+      .select('wa_auto_enabled')
+      .limit(1)
+      .maybeSingle()
+    if (!error && data && typeof data.wa_auto_enabled === 'boolean') {
+      return data.wa_auto_enabled
+    }
+  } catch {
+    // Fallback ke store lokal bila gagal query
+  }
+  return fallback
+}
+
+/**
  * Mengirim pesan WA otomatis ke 1 siswa untuk slot tertentu ('daftar' | 'verifikasi' | 'kelulusan')
  * dengan kunci keras maks. 3 pesan per siswa & anti-dobel di kolom registrations.wa_log.
  */
@@ -118,14 +138,18 @@ async function sendLockedStudentWa(params: {
 
   // Ambil wa_log terbaru dari DB agar benar-benar anti-dobel lintas tab/perangkat
   let currentLog: WaLog | null | undefined = params.knownWaLog
-  const { data: row } = await supabase
-    .from('registrations')
-    .select('wa_log')
-    .eq('id', params.registrationId)
-    .maybeSingle()
+  try {
+    const { data: row, error: selErr } = await supabase
+      .from('registrations')
+      .select('wa_log')
+      .eq('id', params.registrationId)
+      .maybeSingle()
 
-  if (row && typeof row.wa_log === 'object') {
-    currentLog = row.wa_log as WaLog | null
+    if (!selErr && row && typeof row.wa_log === 'object') {
+      currentLog = row.wa_log as WaLog | null
+    }
+  } catch {
+    // Tetap lanjut memakai knownWaLog jika kolom wa_log belum tersedia
   }
 
   const check = canSendSlot(currentLog, params.slot)
@@ -135,6 +159,7 @@ async function sendLockedStudentWa(params: {
 
   const sendRes = await callSendWaApi(params.phone, params.message)
   if (!sendRes.ok) {
+    console.warn(`[WA ${params.slot}] Gagal mengirim ke ${params.phone}:`, sendRes.error)
     return { ok: false, reason: sendRes.error }
   }
 
@@ -148,10 +173,14 @@ async function sendLockedStudentWa(params: {
     kelulusan_sent_at: params.slot === 'kelulusan' ? nowIso : prev.kelulusan_sent_at,
   }
 
-  await supabase
-    .from('registrations')
-    .update({ wa_log: nextLog })
-    .eq('id', params.registrationId)
+  try {
+    await supabase
+      .from('registrations')
+      .update({ wa_log: nextLog })
+      .eq('id', params.registrationId)
+  } catch {
+    // Pesan WA sudah terkirim; abaikan jika update wa_log gagal
+  }
 
   return { ok: true, waLog: nextLog }
 }

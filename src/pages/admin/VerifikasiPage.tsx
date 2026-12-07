@@ -13,7 +13,7 @@ import { useDocumentTypes, getDocLabel } from '@/hooks/useDocumentTypes'
 import { compressImage } from '@/lib/utils'
 import { uploadToGDrive } from '@/lib/gas'
 import { printBuktiPendaftaran } from '@/lib/printBuktiPendaftaran'
-import { sendDaftarWa, sendVerifikasiWa } from '@/lib/whatsapp'
+import { isWaAutoEnabledLive, sendDaftarWa, sendVerifikasiWa } from '@/lib/whatsapp'
 import DocumentScannerModal from '@/components/DocumentScannerModal'
 import BulkDocUploadModal from '@/components/admin/BulkDocUploadModal'
 import AdminRegistrationFormModal, { type AdminRegistrationSubmitPayload } from '@/components/admin/AdminRegistrationFormModal'
@@ -1843,27 +1843,33 @@ export default function VerifikasiPage() {
     const targetReg = selected
     setSaving(true)
     const { error: err } = await verifyRegistration(targetReg.id)
-    setSaving(false)
-    if (!err) {
-      setSelected(null)
-      if (waAutoEnabled) {
-        const phone = targetReg.data_diri?.no_hp ?? targetReg.no_hp ?? ''
-        const nama = targetReg.data_diri?.nama_lengkap ?? targetReg.nama_lengkap ?? 'Peserta'
-        const regNo = targetReg.registration_number ?? ''
-        if (phone && regNo) {
-          void sendVerifikasiWa({
-            registrationId: targetReg.id,
-            registrationNumber: regNo,
-            namaLengkap: nama,
-            phone,
-            knownWaLog: targetReg.wa_log,
-          })
-        }
-      }
-      showToast('Berkas berhasil diverifikasi', 'success')
-    } else {
+    if (err) {
+      setSaving(false)
       showToast('Gagal: ' + err, 'error')
+      return
     }
+
+    let waSuffix = ''
+    const waActive = await isWaAutoEnabledLive(waAutoEnabled)
+    if (waActive) {
+      const phone = targetReg.data_diri?.no_hp ?? targetReg.no_hp ?? ''
+      const nama = targetReg.data_diri?.nama_lengkap ?? targetReg.nama_lengkap ?? 'Peserta'
+      const regNo = targetReg.registration_number ?? ''
+      if (phone && regNo) {
+        const waRes = await sendVerifikasiWa({
+          registrationId: targetReg.id,
+          registrationNumber: regNo,
+          namaLengkap: nama,
+          phone,
+          knownWaLog: targetReg.wa_log,
+        })
+        if (waRes.ok) waSuffix = ' · WA terkirim'
+        else if (!waRes.skipped && waRes.reason) waSuffix = ` · WA gagal (${waRes.reason})`
+      }
+    }
+    setSaving(false)
+    setSelected(null)
+    showToast('Berkas berhasil diverifikasi' + waSuffix, 'success')
   }
 
   const handleReject = async (reason: string) => {
@@ -2061,19 +2067,15 @@ export default function VerifikasiPage() {
         jalur_data: payload.jalur_data,
         initial_status: payload.initial_status,
       })
-      setSaving(false)
       if (err) {
+        setSaving(false)
         showToast('Gagal menyimpan pendaftar manual: ' + err, 'error')
         return
       }
-      setFormModalMode(null)
-      showToast(
-        `Pendaftar manual berhasil disimpan (${registration_number ?? 'SPMB'})`,
-        'success'
-      )
-      // Kirim WA Slot 1 (konfirmasi pendaftaran) secara non-blocking jika WA otomatis aktif
-      if (waAutoEnabled && created?.id && registration_number && payload.data_diri.no_hp) {
-        void sendDaftarWa({
+      let waSuffix = ''
+      const waActive = await isWaAutoEnabledLive(waAutoEnabled)
+      if (waActive && created?.id && registration_number && payload.data_diri.no_hp) {
+        const waRes = await sendDaftarWa({
           registrationId: created.id,
           registrationNumber: registration_number,
           namaLengkap: payload.data_diri.nama_lengkap,
@@ -2082,7 +2084,15 @@ export default function VerifikasiPage() {
           studentUploadEnabled,
           knownWaLog: created.wa_log,
         })
+        if (waRes.ok) waSuffix = ' · WA terkirim'
+        else if (!waRes.skipped && waRes.reason) waSuffix = ' · WA gagal'
       }
+      setSaving(false)
+      setFormModalMode(null)
+      showToast(
+        `Pendaftar manual berhasil disimpan (${registration_number ?? 'SPMB'})${waSuffix}`,
+        'success'
+      )
       // Langsung buka detail pendaftar baru pada tab Dokumen agar panitia bisa langsung scan/unggah berkas fisiknya
       if (created) {
         setDetailInitialTab('dokumen')
