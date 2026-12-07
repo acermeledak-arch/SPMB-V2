@@ -1,12 +1,15 @@
+import { useState, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Users, CheckCircle, Clock, FileText, BarChart3,
   RefreshCw, AlertCircle, TrendingUp, ShieldCheck,
   Megaphone, Settings2, Users2, ChevronRight,
-  MapPin, Trophy, Heart, ArrowLeftRight, FileUp, Activity
+  MapPin, Trophy, Heart, ArrowLeftRight, FileUp, Activity,
+  Wifi, WifiOff, ExternalLink
 } from 'lucide-react'
 import { useSystemStore } from '@/store'
 import { useAdminStats, useSystemSettings } from '@/hooks/useAdminData'
+import { checkFonnteDeviceStatus, type FonnteDeviceStatus } from '@/lib/whatsapp'
 import { useNavigate } from 'react-router-dom'
 import type { SystemState } from '@/types'
 
@@ -82,6 +85,25 @@ export default function AdminDashboard() {
   const { stats, loading, error, refresh } = useAdminStats()
   const { settings } = useSystemSettings()
   const navigate = useNavigate()
+
+  const [waDevice, setWaDevice] = useState<FonnteDeviceStatus | null>(null)
+  const [checkingWaDevice, setCheckingWaDevice] = useState(false)
+
+  const refreshWaDevice = useCallback(async () => {
+    setCheckingWaDevice(true)
+    const status = await checkFonnteDeviceStatus()
+    setWaDevice(status)
+    setCheckingWaDevice(false)
+  }, [])
+
+  useEffect(() => {
+    refreshWaDevice()
+  }, [refreshWaDevice])
+
+  const handleRefreshAll = () => {
+    refresh()
+    refreshWaDevice()
+  }
 
   const stateInfo = STATE_CONFIG[settings?.state ?? 'pendaftaran_dibuka']
   const kuotaPct = stats.kuotaTotal > 0 ? Math.min((stats.kuotaTerisi / stats.kuotaTotal) * 100, 100) : 0
@@ -172,7 +194,7 @@ export default function AdminDashboard() {
           </div>
 
           <button
-            onClick={refresh}
+            onClick={handleRefreshAll}
             disabled={loading}
             title="Muat ulang data"
             style={{
@@ -219,6 +241,108 @@ export default function AdminDashboard() {
             </motion.div>
           )}
         </AnimatePresence>
+
+        {/* Status Koneksi Fonnte <-> WA Business */}
+        {waDevice && !waDevice.unavailableLocal && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              flexWrap: 'wrap',
+              background: waDevice.connected ? '#f0fdf4' : '#fef2f2',
+              border: `1px solid ${waDevice.connected ? '#bbf7d0' : '#fecaca'}`,
+              borderRadius: 12,
+              padding: '12px 16px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
+              <div
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 8,
+                  background: '#ffffff',
+                  border: `1px solid ${waDevice.connected ? '#bbf7d0' : '#fecaca'}`,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                {waDevice.connected
+                  ? <Wifi size={16} strokeWidth={1.75} style={{ color: '#15803d' }} />
+                  : <WifiOff size={16} strokeWidth={1.75} style={{ color: '#dc2626' }} />}
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <p style={{ fontSize: '0.8125rem', fontWeight: 700, color: waDevice.connected ? '#15803d' : '#dc2626' }}>
+                  {waDevice.connected
+                    ? 'WhatsApp Business (Fonnte) terhubung'
+                    : 'WhatsApp Business (Fonnte) terputus / logout'}
+                </p>
+                <p style={{ fontSize: '0.75rem', color: waDevice.connected ? '#166534' : '#991b1b', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+                  {waDevice.connected
+                    ? [
+                        waDevice.device ? `Nomor: ${waDevice.device}` : null,
+                        waDevice.quota ? `Sisa kuota: ${waDevice.quota} pesan` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || 'Siap mengirim notifikasi otomatis'
+                    : waDevice.error || 'Pesan WA otomatis tertunda sampai QR di-scan ulang di dashboard Fonnte.'}
+                </p>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+              {!waDevice.connected && (
+                <a
+                  href="https://md.fonnte.com/new/device.php"
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{
+                    height: 32,
+                    padding: '0 10px',
+                    borderRadius: 8,
+                    background: '#dc2626',
+                    color: '#ffffff',
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    textDecoration: 'none',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                  }}
+                >
+                  Scan QR Fonnte
+                  <ExternalLink size={12} strokeWidth={2} />
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={refreshWaDevice}
+                disabled={checkingWaDevice}
+                style={{
+                  height: 32,
+                  padding: '0 10px',
+                  borderRadius: 8,
+                  border: `1px solid ${waDevice.connected ? '#bbf7d0' : '#fecaca'}`,
+                  background: '#ffffff',
+                  color: waDevice.connected ? '#15803d' : '#991b1b',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  cursor: checkingWaDevice ? 'not-allowed' : 'pointer',
+                }}
+              >
+                <RefreshCw size={12} strokeWidth={2} style={{ animation: checkingWaDevice ? 'spin 1s linear infinite' : 'none' }} />
+                Cek ulang
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* ─ Stat Cards Grid ─────────────────────────────────────────────── */}
         <div

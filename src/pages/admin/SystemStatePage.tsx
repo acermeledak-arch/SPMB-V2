@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Settings2, Activity, Calendar, Users, ChevronRight, Clock,
   CheckCircle, AlertCircle, Save, RefreshCw, Info, KeyRound,
   MapPin, Trophy, Heart, ArrowLeftRight, FileUp, ScanLine,
-  RotateCcw, Trash2, AlertTriangle, MessageSquare, Send
+  RotateCcw, Trash2, AlertTriangle, MessageSquare, Send,
+  Wifi, WifiOff, ExternalLink
 } from 'lucide-react'
 import { useSystemStore } from '@/store'
 import { useSystemSettings } from '@/hooks/useAdminData'
@@ -17,7 +18,13 @@ import {
   formatPeriodHoursLabel,
   buildDailySchedulePlan,
 } from '@/lib/queueSync'
-import { sendTestWa, diagnoseWaSetup, type WaDiagnosis } from '@/lib/whatsapp'
+import {
+  sendTestWa,
+  diagnoseWaSetup,
+  checkFonnteDeviceStatus,
+  type WaDiagnosis,
+  type FonnteDeviceStatus,
+} from '@/lib/whatsapp'
 import type { SystemState, JalurPendaftaran } from '@/types'
 
 const JALUR_ITEMS: { key: JalurPendaftaran; label: string; desc: string; icon: typeof MapPin }[] = [
@@ -105,11 +112,24 @@ export default function SystemStatePage() {
   const [resetPin, setResetPin] = useState('')
   const [resettingCounter, setResettingCounter] = useState(false)
 
-  // Tes kirim WhatsApp Fonnte
+  // Tes kirim WhatsApp Fonnte & status koneksi WA Business
   const [testWaPhone, setTestWaPhone] = useState('')
   const [sendingTestWa, setSendingTestWa] = useState(false)
   const [waDiag, setWaDiag] = useState<WaDiagnosis | null>(null)
   const [diagnosingWa, setDiagnosingWa] = useState(false)
+  const [waDevice, setWaDevice] = useState<FonnteDeviceStatus | null>(null)
+  const [checkingWaDevice, setCheckingWaDevice] = useState(false)
+
+  const refreshWaDevice = useCallback(async () => {
+    setCheckingWaDevice(true)
+    const status = await checkFonnteDeviceStatus()
+    setWaDevice(status)
+    setCheckingWaDevice(false)
+  }, [])
+
+  useEffect(() => {
+    refreshWaDevice()
+  }, [refreshWaDevice])
 
   // Local editable fields
   const [quota, setQuota] = useState('')
@@ -265,6 +285,7 @@ export default function SystemStatePage() {
     setDiagnosingWa(true)
     const result = await diagnoseWaSetup()
     setWaDiag(result)
+    if (result.deviceInfo) setWaDevice(result.deviceInfo)
     setDiagnosingWa(false)
   }
 
@@ -1015,6 +1036,95 @@ export default function SystemStatePage() {
             </div>
           </div>
 
+          {/* Status Koneksi Perangkat WA Business (Fonnte) */}
+          {waDevice && !waDevice.unavailableLocal && (
+            <div
+              style={{
+                marginBottom: 14,
+                padding: '12px 14px',
+                borderRadius: 10,
+                background: waDevice.connected ? '#f0fdf4' : '#fef2f2',
+                border: `1px solid ${waDevice.connected ? '#bbf7d0' : '#fecaca'}`,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 200 }}>
+                {waDevice.connected
+                  ? <Wifi size={17} strokeWidth={1.75} color="#15803d" style={{ flexShrink: 0 }} />
+                  : <WifiOff size={17} strokeWidth={1.75} color="#dc2626" style={{ flexShrink: 0 }} />}
+                <div style={{ minWidth: 0 }}>
+                  <p style={{ fontSize: '0.8125rem', fontWeight: 700, color: waDevice.connected ? '#15803d' : '#dc2626' }}>
+                    {waDevice.connected
+                      ? 'Perangkat WA Business terhubung'
+                      : 'Perangkat WA Business terputus / logout'}
+                  </p>
+                  <p style={{ fontSize: '0.75rem', color: waDevice.connected ? '#166534' : '#991b1b', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+                    {waDevice.connected
+                      ? [
+                          waDevice.device ? `Nomor: ${waDevice.device}` : null,
+                          waDevice.quota ? `Sisa kuota: ${waDevice.quota}` : null,
+                          waDevice.packageName ? `Paket: ${waDevice.packageName}` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')
+                      : waDevice.error || 'Silakan login ke Fonnte dan scan ulang QR WhatsApp Business.'}
+                  </p>
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                {!waDevice.connected && (
+                  <a
+                    href="https://md.fonnte.com/new/device.php"
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{
+                      height: 30,
+                      padding: '0 10px',
+                      borderRadius: 8,
+                      background: '#dc2626',
+                      color: '#ffffff',
+                      fontSize: '0.75rem',
+                      fontWeight: 600,
+                      textDecoration: 'none',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                    }}
+                  >
+                    Scan QR
+                    <ExternalLink size={12} strokeWidth={2} />
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={refreshWaDevice}
+                  disabled={checkingWaDevice}
+                  style={{
+                    height: 30,
+                    padding: '0 10px',
+                    borderRadius: 8,
+                    border: `1px solid ${waDevice.connected ? '#bbf7d0' : '#fecaca'}`,
+                    background: '#ffffff',
+                    color: waDevice.connected ? '#15803d' : '#991b1b',
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    cursor: checkingWaDevice ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  <RefreshCw size={12} strokeWidth={2} style={{ animation: checkingWaDevice ? 'spin 1s linear infinite' : 'none' }} />
+                  Cek ulang
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Diagnosa Konfigurasi WA */}
           <div style={{ marginBottom: 14 }}>
             <button
@@ -1061,6 +1171,13 @@ export default function SystemStatePage() {
                   { ok: waDiag.logColumnOk, label: 'Kolom wa_log di database' },
                   { ok: waDiag.enabled === true, label: waDiag.enabled === true ? 'Toggle WA otomatis: Aktif' : 'Toggle WA otomatis: Nonaktif (nyalakan dulu)' },
                   { ok: waDiag.apiOk, label: 'Endpoint /api/send-wa terpasang' },
+                  {
+                    ok: waDiag.deviceConnected === true,
+                    label:
+                      waDiag.deviceConnected === true
+                        ? `Perangkat WA Business terhubung${waDiag.deviceInfo?.device ? ` (${waDiag.deviceInfo.device})` : ''}`
+                        : 'Perangkat WA Business di Fonnte terputus / logout',
+                  },
                 ].map((row) => (
                   <div key={row.label} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.78125rem', color: row.ok ? '#15803d' : '#dc2626', fontWeight: 500 }}>
                     {row.ok

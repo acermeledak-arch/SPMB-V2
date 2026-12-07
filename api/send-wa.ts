@@ -38,15 +38,68 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     })
   }
 
-  let parsedBody: { phone?: string; message?: string } = {}
+  let parsedBody: { action?: string; phone?: string; message?: string } = {}
   if (typeof req.body === 'string') {
     try {
-      parsedBody = JSON.parse(req.body) as { phone?: string; message?: string }
+      parsedBody = JSON.parse(req.body) as { action?: string; phone?: string; message?: string }
     } catch {
       return res.status(400).json({ ok: false, error: 'Format body JSON tidak valid.' })
     }
   } else if (req.body && typeof req.body === 'object') {
-    parsedBody = req.body as { phone?: string; message?: string }
+    parsedBody = req.body as { action?: string; phone?: string; message?: string }
+  }
+
+  // Mode cek status koneksi perangkat WhatsApp Business di Fonnte
+  if (parsedBody.action === 'device') {
+    try {
+      const upstream = await fetch('https://api.fonnte.com/device', {
+        method: 'POST',
+        headers: {
+          Authorization: token,
+        },
+      })
+
+      const data = (await upstream.json().catch(() => null)) as {
+        status?: boolean
+        device?: string
+        device_status?: string
+        name?: string
+        quota?: string | number
+        package?: string
+        expired?: string
+        reason?: string
+      } | null
+
+      if (!upstream.ok || !data || data.status === false) {
+        return res.status(200).json({
+          ok: false,
+          connected: false,
+          deviceStatus: 'unknown',
+          error: data?.reason || `Gagal memeriksa status perangkat Fonnte (HTTP ${upstream.status}).`,
+        })
+      }
+
+      const rawStatus = String(data.device_status ?? '').trim().toLowerCase()
+      const connected = rawStatus === 'connect' || rawStatus === 'connected'
+
+      return res.status(200).json({
+        ok: true,
+        connected,
+        deviceStatus: rawStatus || 'unknown',
+        device: String(data.device ?? ''),
+        name: String(data.name ?? ''),
+        quota: data.quota !== undefined && data.quota !== null ? String(data.quota) : '',
+        packageName: String(data.package ?? ''),
+        expired: String(data.expired ?? ''),
+      })
+    } catch (err: unknown) {
+      return res.status(200).json({
+        ok: false,
+        connected: false,
+        deviceStatus: 'unknown',
+        error: err instanceof Error ? err.message : 'Gagal menghubungi server Fonnte.',
+      })
+    }
   }
 
   const target = normalizeIndoPhone(String(parsedBody.phone ?? ''))

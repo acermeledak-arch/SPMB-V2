@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useWizardStore, useSystemStore } from '@/store'
 import type { JalurPendaftaran, JalurData } from '@/types'
@@ -61,6 +61,24 @@ export default function StepJalur({ onNext, onBack }: Props) {
   const [metodeJarak, setMetodeJarak] = useState<'maps' | 'manual'>(saved?.metode_jarak ?? 'maps')
   const [showDomisiliHelp, setShowDomisiliHelp] = useState(false)
   const [seenDomisiliHelp, setSeenDomisiliHelp] = useState(Boolean(saved?.jarak_rumah_ke_sekolah))
+  const detailSectionRef = useRef<HTMLDivElement>(null)
+
+  const scrollToDetail = useCallback(() => {
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        const el = detailSectionRef.current
+        if (!el) return
+        const rect = el.getBoundingClientRect()
+        const targetY = Math.max(0, window.scrollY + rect.top - 16)
+        window.scrollTo({ top: targetY, behavior: 'smooth' })
+      }, 60)
+    })
+  }, [])
+
+  const closeDomisiliHelp = () => {
+    setShowDomisiliHelp(false)
+    scrollToDetail()
+  }
 
   useEffect(() => {
     if (jalur && !activeJalur.includes(jalur)) {
@@ -152,6 +170,7 @@ export default function StepJalur({ onNext, onBack }: Props) {
                     setShowDomisiliHelp(true)
                     setSeenDomisiliHelp(true)
                   }
+                  scrollToDetail()
                 }}
                 style={{
                   display: 'flex',
@@ -244,6 +263,8 @@ export default function StepJalur({ onNext, onBack }: Props) {
         ) : null}
       </div>
 
+      {/* Kontainer Detail Jalur (target auto-scroll saat jalur dipilih) */}
+      <div ref={detailSectionRef} style={{ scrollMarginTop: 16 }}>
       {/* Detail Jalur: Domisili */}
       {jalur === 'domisili' && (
         <div style={cardStyle}>
@@ -412,6 +433,7 @@ export default function StepJalur({ onNext, onBack }: Props) {
           </FormField>
         </div>
       )}
+      </div>
 
       <div style={{ display: 'flex', gap: 12 }}>
         <button
@@ -469,7 +491,7 @@ export default function StepJalur({ onNext, onBack }: Props) {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16, ease: 'easeOut' }}
-            onClick={() => setShowDomisiliHelp(false)}
+            onClick={closeDomisiliHelp}
             style={{
               position: 'fixed',
               inset: 0,
@@ -506,7 +528,7 @@ export default function StepJalur({ onNext, onBack }: Props) {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setShowDomisiliHelp(false)}
+                  onClick={closeDomisiliHelp}
                   aria-label="Tutup panduan"
                   style={{
                     width: 32, height: 32, borderRadius: 8,
@@ -547,7 +569,7 @@ export default function StepJalur({ onNext, onBack }: Props) {
 
               <button
                 type="button"
-                onClick={() => setShowDomisiliHelp(false)}
+                onClick={closeDomisiliHelp}
                 style={{
                   width: '100%',
                   height: 44,

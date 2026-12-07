@@ -312,6 +312,66 @@ export async function sendKelulusanWa(params: {
   })
 }
 
+// ─── Cek Status Koneksi Perangkat WA Business di Fonnte ──────────────────────
+
+export interface FonnteDeviceStatus {
+  ok: boolean
+  connected: boolean
+  deviceStatus: string
+  device: string
+  name: string
+  quota: string
+  packageName: string
+  expired: string
+  error?: string
+  unavailableLocal?: boolean
+}
+
+export async function checkFonnteDeviceStatus(): Promise<FonnteDeviceStatus> {
+  const empty: FonnteDeviceStatus = {
+    ok: false,
+    connected: false,
+    deviceStatus: 'unknown',
+    device: '',
+    name: '',
+    quota: '',
+    packageName: '',
+    expired: '',
+  }
+  try {
+    const res = await fetch('/api/send-wa', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'device' }),
+    })
+    const contentType = res.headers.get('content-type') || ''
+    if (!contentType.includes('application/json')) {
+      return {
+        ...empty,
+        unavailableLocal: true,
+        error: 'Deteksi perangkat Fonnte hanya aktif saat aplikasi berjalan di Vercel.',
+      }
+    }
+    const data = (await res.json()) as Partial<FonnteDeviceStatus> & { error?: string }
+    return {
+      ok: Boolean(data.ok),
+      connected: Boolean(data.connected),
+      deviceStatus: data.deviceStatus || 'unknown',
+      device: data.device || '',
+      name: data.name || '',
+      quota: data.quota || '',
+      packageName: data.packageName || '',
+      expired: data.expired || '',
+      error: data.error,
+    }
+  } catch (err: unknown) {
+    return {
+      ...empty,
+      error: err instanceof Error ? err.message : 'Gagal menghubungi endpoint pengecekan Fonnte.',
+    }
+  }
+}
+
 // ─── Diagnosa Konfigurasi WA (dari Admin -> Sistem) ───────────────────────────
 
 export interface WaDiagnosis {
@@ -319,6 +379,8 @@ export interface WaDiagnosis {
   logColumnOk: boolean
   enabled: boolean | null
   apiOk: boolean
+  deviceConnected: boolean | null
+  deviceInfo: FonnteDeviceStatus | null
   messages: string[]
 }
 
@@ -328,6 +390,8 @@ export async function diagnoseWaSetup(): Promise<WaDiagnosis> {
   let logColumnOk = false
   let enabled: boolean | null = null
   let apiOk = false
+  let deviceConnected: boolean | null = null
+  let deviceInfo: FonnteDeviceStatus | null = null
 
   const s = await supabase.from('system_settings').select('wa_auto_enabled').limit(1).maybeSingle()
   if (s.error) {
@@ -345,16 +409,28 @@ export async function diagnoseWaSetup(): Promise<WaDiagnosis> {
   }
 
   try {
-    const res = await fetch('/api/send-wa', { method: 'GET' })
-    const type = res.headers.get('content-type') || ''
-    // GET harus dijawab 405 JSON oleh fungsi; selain itu endpoint tidak terpasang
-    apiOk = type.includes('application/json')
-    if (!apiOk) messages.push('Endpoint /api/send-wa tidak ditemukan (belum ter-deploy di Vercel).')
+    const dev = await checkFonnteDeviceStatus()
+    if (dev.unavailableLocal) {
+      apiOk = false
+      messages.push('Endpoint /api/send-wa tidak ditemukan (belum ter-deploy di Vercel).')
+    } else {
+      apiOk = true
+      deviceInfo = dev
+      if (dev.ok) {
+        deviceConnected = dev.connected
+        if (!dev.connected) {
+          messages.push('Perangkat WA Business di Fonnte sedang terputus/logout. Silakan scan ulang QR di dashboard Fonnte.')
+        }
+      } else {
+        deviceConnected = false
+        if (dev.error) messages.push(dev.error)
+      }
+    }
   } catch {
     messages.push('Endpoint /api/send-wa tidak dapat dijangkau.')
   }
 
-  return { settingColumnOk, logColumnOk, enabled, apiOk, messages }
+  return { settingColumnOk, logColumnOk, enabled, apiOk, deviceConnected, deviceInfo, messages }
 }
 
 // ─── Uji Koneksi Fonnte (dari Admin -> Sistem) ────────────────────────────────

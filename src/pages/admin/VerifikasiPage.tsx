@@ -6,7 +6,7 @@ import {
   AlertCircle, Clock, CheckCheck, MapPin, Trophy, Heart, ArrowLeftRight,
   SlidersHorizontal, Trash2, ScanLine, Upload, Loader2, FolderUp,
   Pencil, UserPlus, Printer, RotateCcw, ArrowUpDown,
-  MessageSquare, Send, Pause, Play
+  MessageSquare, Send, Pause, Play, WifiOff
 } from 'lucide-react'
 import { useSystemStore } from '@/store'
 import { useRegistrations } from '@/hooks/useAdminData'
@@ -15,7 +15,14 @@ import { compressImage } from '@/lib/utils'
 import { uploadToGDrive } from '@/lib/gas'
 import { printBuktiPendaftaran } from '@/lib/printBuktiPendaftaran'
 import { ensureSingleVerifikasiQueue } from '@/lib/queueSync'
-import { isWaAutoEnabledLive, sendDaftarWa, sendVerifikasiWa, canSendSlot } from '@/lib/whatsapp'
+import {
+  isWaAutoEnabledLive,
+  sendDaftarWa,
+  sendVerifikasiWa,
+  canSendSlot,
+  checkFonnteDeviceStatus,
+  type FonnteDeviceStatus,
+} from '@/lib/whatsapp'
 import DocumentScannerModal from '@/components/DocumentScannerModal'
 import BulkDocUploadModal from '@/components/admin/BulkDocUploadModal'
 import AdminRegistrationFormModal, { type AdminRegistrationSubmitPayload } from '@/components/admin/AdminRegistrationFormModal'
@@ -1781,6 +1788,8 @@ export default function VerifikasiPage() {
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null)
 
   // State Deteksi & Bulk Kirim Ulang WA Tertunda (anti-blokir jeda aman)
+  const [waDevice, setWaDevice] = useState<FonnteDeviceStatus | null>(null)
+  const [checkingWaDevice, setCheckingWaDevice] = useState(false)
   const [showPendingWaList, setShowPendingWaList] = useState(false)
   const [waBulkRunning, setWaBulkRunning] = useState(false)
   const [waBulkPaused, setWaBulkPaused] = useState(false)
@@ -1792,7 +1801,16 @@ export default function VerifikasiPage() {
   const waBulkAbortRef = useRef(false)
   const waBulkPauseRef = useRef(false)
 
+  const refreshWaDevice = async () => {
+    setCheckingWaDevice(true)
+    const status = await checkFonnteDeviceStatus()
+    setWaDevice(status)
+    setCheckingWaDevice(false)
+    return status
+  }
+
   useEffect(() => {
+    refreshWaDevice()
     return () => {
       waBulkAbortRef.current = true
     }
@@ -1861,6 +1879,11 @@ export default function VerifikasiPage() {
     const waActive = await isWaAutoEnabledLive(waAutoEnabled)
     if (!waActive) {
       showToast('Aktifkan dulu Notifikasi WA Otomatis di menu Sistem', 'error')
+      return
+    }
+    const devStatus = await refreshWaDevice()
+    if (!devStatus.unavailableLocal && !devStatus.connected) {
+      showToast('WA Business di Fonnte sedang terputus — scan ulang QR di Fonnte dulu', 'error')
       return
     }
     const queue = [...pendingWaTasks]
@@ -2389,6 +2412,81 @@ export default function VerifikasiPage() {
             </motion.div>
           )}
         </AnimatePresence>
+
+        {/* Peringatan Koneksi Fonnte Terputus */}
+        {waDevice && !waDevice.unavailableLocal && !waDevice.connected && (
+          <div
+            style={{
+              background: '#fef2f2',
+              border: '1px solid #fecaca',
+              borderRadius: 12,
+              padding: '12px 14px',
+              marginBottom: 12,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 200 }}>
+              <WifiOff size={17} strokeWidth={1.75} style={{ color: '#dc2626', flexShrink: 0 }} />
+              <div>
+                <p style={{ fontSize: '0.8125rem', fontWeight: 700, color: '#dc2626' }}>
+                  Fonnte terputus dari WhatsApp Business
+                </p>
+                <p style={{ fontSize: '0.75rem', color: '#991b1b', marginTop: 2 }}>
+                  {waDevice.error || 'Scan ulang QR di dashboard Fonnte sebelum mengirim ulang WA tertunda.'}
+                </p>
+              </div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+              <a
+                href="https://md.fonnte.com/new/device.php"
+                target="_blank"
+                rel="noreferrer"
+                style={{
+                  height: 32,
+                  padding: '0 10px',
+                  borderRadius: 8,
+                  background: '#dc2626',
+                  color: '#ffffff',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  textDecoration: 'none',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                }}
+              >
+                Buka Fonnte
+                <ExternalLink size={12} strokeWidth={2} />
+              </a>
+              <button
+                type="button"
+                onClick={refreshWaDevice}
+                disabled={checkingWaDevice}
+                style={{
+                  height: 32,
+                  padding: '0 10px',
+                  borderRadius: 8,
+                  border: '1px solid #fecaca',
+                  background: '#ffffff',
+                  color: '#991b1b',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  cursor: checkingWaDevice ? 'not-allowed' : 'pointer',
+                }}
+              >
+                <RefreshCw size={12} strokeWidth={2} style={{ animation: checkingWaDevice ? 'spin 1s linear infinite' : 'none' }} />
+                Cek ulang
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Banner Deteksi WA Gagal / Tertunda + Bulk Kirim Ulang */}
         {(pendingWaTasks.length > 0 || waBulkRunning) && (
