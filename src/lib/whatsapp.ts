@@ -34,13 +34,6 @@ function pickGreeting(seed: string): string {
   return GREETINGS[hash % GREETINGS.length]
 }
 
-function getStatusUrl(): string {
-  if (typeof window !== 'undefined' && window.location?.origin) {
-    return `${window.location.origin}/status`
-  }
-  return '/status'
-}
-
 export function normalizeWaLog(raw?: WaLog | null): Required<WaLog> {
   const daftar = raw?.daftar_sent_at ?? null
   const verifikasi = raw?.verifikasi_sent_at ?? null
@@ -207,7 +200,7 @@ export async function sendDaftarWa(params: {
     `• No. Pendaftaran: *${params.registrationNumber}*\n` +
     `• Jalur: *${jalurLabel}*\n` +
     `• Status: Menunggu verifikasi panitia${berkasNote}\n\n` +
-    `Simpan nomor pendaftaran ini dan pantau status secara berkala di:\n${getStatusUrl()}`
+    `Simpan nomor pendaftaran ini untuk memantau hasil di menu Cek Status pada website SPMB SMPN 2 Kusan Hilir.`
 
   return sendLockedStudentWa({
     registrationId: params.registrationId,
@@ -230,7 +223,7 @@ export async function sendVerifikasiWa(params: {
   const greeting = pickGreeting(params.namaLengkap + params.registrationNumber)
   const message =
     `${greeting}, berkas pendaftaran atas nama *${params.namaLengkap}* (*${params.registrationNumber}*) telah *diverifikasi dan disetujui* oleh panitia SPMB SMP Negeri 2 Kusan Hilir.\n\n` +
-    `Silakan pantau pengumuman kelulusan secara berkala di:\n${getStatusUrl()}`
+    `Silakan pantau pengumuman kelulusan secara berkala di menu Cek Status pada website SPMB SMPN 2 Kusan Hilir.`
 
   return sendLockedStudentWa({
     registrationId: params.registrationId,
@@ -264,7 +257,7 @@ export async function sendKelulusanWa(params: {
     `• Nomor Antrian Daftar Ulang: *${queueNo}*\n` +
     `${jadwalLine}` +
     `• Lokasi: SMP Negeri 2 Kusan Hilir\n\n` +
-    `Mohon hadir sesuai jadwal dengan membawa berkas asli. Info lengkap:\n${getStatusUrl()}`
+    `Mohon hadir sesuai jadwal dengan membawa berkas asli. Informasi lengkap dapat dilihat di menu Cek Status pada website SPMB SMPN 2 Kusan Hilir.`
 
   return sendLockedStudentWa({
     registrationId: params.registrationId,
