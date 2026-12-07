@@ -1,7 +1,10 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Volume2, VolumeX, Clock, Users, Wifi, WifiOff, Megaphone } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
+import { resolveServiceHoursForDate } from '@/lib/queueSync'
+import type { QueueType } from '@/types'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -162,6 +165,13 @@ function WaitingTicket({ nomor }: { nomor: string }) {
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export default function DisplayScreen() {
+  const [searchParams]              = useSearchParams()
+  const typeParam                   = searchParams.get('type')
+  const forcedType: QueueType | null =
+    typeParam === 'verifikasi' || typeParam === 'daftar_ulang' ? typeParam : null
+
+  const [queueType, setQueueType]   = useState<QueueType>(forcedType ?? 'daftar_ulang')
+  const [serviceHours, setServiceHours] = useState<string>('08.00 - 12.00 WITA')
   const [current, setCurrent]       = useState<QueueEntry | null>(null)
   const [waiting, setWaiting]       = useState<QueueEntry[]>([])
   const [ttsEnabled, setTtsEnabled] = useState(true)
@@ -171,24 +181,49 @@ export default function DisplayScreen() {
   const prevCallKeyRef              = useRef<string | null>(null)
   const clock                       = useGMT8Clock()
 
+  // Deteksi otomatis tahap aktif & jam layanan dari system_settings
+  useEffect(() => {
+    async function loadMeta() {
+      const { data } = await supabase
+        .from('system_settings')
+        .select('state, verification_hours, re_registration_hours')
+        .limit(1)
+        .maybeSingle()
+
+      if (!data) return
+      const autoType: QueueType =
+        data.state === 'verifikasi' || data.state === 'pendaftaran_dibuka' || data.state === 'pendaftaran_ditutup'
+          ? 'verifikasi'
+          : 'daftar_ulang'
+      const resolvedType = forcedType ?? autoType
+      setQueueType(resolvedType)
+      const hrs = resolvedType === 'verifikasi'
+        ? (data.verification_hours as string | null)
+        : (data.re_registration_hours as string | null)
+      const nowWita = new Date(Date.now() + 8 * 3600 * 1000)
+      const todayWitaYmd = `${nowWita.getUTCFullYear()}-${String(nowWita.getUTCMonth() + 1).padStart(2, '0')}-${String(nowWita.getUTCDate()).padStart(2, '0')}`
+      setServiceHours(resolveServiceHoursForDate(todayWitaYmd, hrs))
+    }
+    loadMeta()
+  }, [forcedType])
+
   // ── Fetch queue data ──────────────────────────────────────────────────────
   const fetchQueue = useCallback(async () => {
     const { data, error } = await supabase
       .from('antrian')
       .select(`
         id, nomor_antrian, nama_peserta, status, call_time,
-        daftar_ulang:daftar_ulang_id (
-          registrations:registration_id ( jalur_data )
-        )
+        registrations:registration_id ( jalur_data )
       `)
+      .eq('queue_type', queueType)
       .in('status', ['menunggu', 'dipanggil'])
       .order('nomor_antrian', { ascending: true })
 
     if (!error && data) {
       const mapped = data.map((item: Record<string, unknown>) => {
-        const du  = item.daftar_ulang  as Record<string, unknown> | null
-        const reg = du?.registrations  as Record<string, unknown> | null
-        const jd  = reg?.jalur_data    as Record<string, unknown> | null
+        const rawReg = item.registrations
+        const reg = (Array.isArray(rawReg) ? rawReg[0] : rawReg) as Record<string, unknown> | null
+        const jd  = reg?.jalur_data as Record<string, unknown> | null
         return {
           id:            item.id as string,
           nomor_antrian: item.nomor_antrian as string,
@@ -209,11 +244,12 @@ export default function DisplayScreen() {
           prevIdRef.current = dipanggil.id
           setCallKey((k) => k + 1)
           if (ttsEnabled) {
+            const deskLabel = queueType === 'verifikasi' ? 'meja verifikasi berkas.' : 'meja pendaftaran ulang.'
             setTimeout(() => {
               speak(
                 `Nomor antrian ${dipanggil.nomor_antrian}, ` +
                 `${dipanggil.nama_peserta}, ` +
-                `silakan menuju meja pendaftaran ulang.`,
+                `silakan menuju ${deskLabel}`,
                 1
               )
             }, 600)
@@ -227,7 +263,7 @@ export default function DisplayScreen() {
       setCurrent(dipanggil)
       setWaiting(menunggu)
     }
-  }, [ttsEnabled])
+  }, [ttsEnabled, queueType])
 
   // ── Supabase Realtime subscription ────────────────────────────────────────
   useEffect(() => {
@@ -310,8 +346,8 @@ export default function DisplayScreen() {
             style={{ width: 44, height: 44, objectFit: 'contain' }}
           />
           <div>
-            <p style={{ fontSize: '0.75rem', color: 'rgba(255, 255, 255, 0.72)', fontWeight: 500 }}>
-              Antrian daftar ulang
+            <p style={{ fontSize: '0.75rem', color: 'rgba(255, 255, 255, 0.78)', fontWeight: 500 }}>
+              {queueType === 'verifikasi' ? 'Antrian verifikasi berkas' : 'Antrian daftar ulang'} · {serviceHours}
             </p>
             <p
               style={{
@@ -522,7 +558,9 @@ export default function DisplayScreen() {
                   }}
                 >
                   <Megaphone size={16} strokeWidth={1.75} style={{ color: '#93c5fd', flexShrink: 0 }} />
-                  Silakan menuju meja pendaftaran ulang
+                  {queueType === 'verifikasi'
+                    ? 'Silakan menuju meja verifikasi berkas'
+                    : 'Silakan menuju meja pendaftaran ulang'}
                 </span>
               </div>
             </motion.div>

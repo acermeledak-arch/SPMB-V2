@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
-  Settings2, Activity, Calendar, Users, ChevronRight,
+  Settings2, Activity, Calendar, Users, ChevronRight, Clock,
   CheckCircle, AlertCircle, Save, RefreshCw, Info, KeyRound,
   MapPin, Trophy, Heart, ArrowLeftRight, FileUp, ScanLine,
   RotateCcw, Trash2, AlertTriangle, MessageSquare, Send
@@ -10,7 +10,12 @@ import { useSystemStore } from '@/store'
 import { useSystemSettings } from '@/hooks/useAdminData'
 import { changeAdminPin } from '@/lib/adminAuth'
 import { supabase } from '@/lib/supabase'
-import { syncLulusQueue, formatIndonesianFullDate } from '@/lib/queueSync'
+import {
+  syncLulusQueue,
+  syncVerifikasiQueue,
+  formatIndonesianFullDate,
+  formatPeriodHoursLabel,
+} from '@/lib/queueSync'
 import { sendTestWa, diagnoseWaSetup, type WaDiagnosis } from '@/lib/whatsapp'
 import type { SystemState, JalurPendaftaran } from '@/types'
 
@@ -77,7 +82,9 @@ export default function SystemStatePage() {
     setStudentUploadEnabled: setStoreStudentUpload,
     waAutoEnabled: storeWaAuto,
     setWaAutoEnabled: setStoreWaAuto,
+    setVerificationSchedule,
     setReRegistrationDates,
+    setReRegistrationHours,
   } = useSystemStore()
   const { settings, loading, updateSettings, refresh } = useSystemSettings()
 
@@ -105,21 +112,31 @@ export default function SystemStatePage() {
 
   // Local editable fields
   const [quota, setQuota] = useState('')
+  const [verifDailyQuota, setVerifDailyQuota] = useState('')
   const [dailyQuota, setDailyQuota] = useState('')
   const [regStart, setRegStart] = useState('')
   const [regEnd, setRegEnd] = useState('')
+  const [verifStart, setVerifStart] = useState('')
+  const [verifEnd, setVerifEnd] = useState('')
+  const [verifHours, setVerifHours] = useState('08.00 - 12.00 WITA')
   const [reRegStart, setReRegStart] = useState('')
   const [reRegEnd, setReRegEnd] = useState('')
+  const [reRegHours, setReRegHours] = useState('08.00 - 12.00 WITA')
   const [editMode, setEditMode] = useState(false)
 
   const enterEdit = () => {
     if (!settings) return
     setQuota(String(settings.registration_quota))
+    setVerifDailyQuota(settings.verification_daily_quota ? String(settings.verification_daily_quota) : '')
     setDailyQuota(settings.re_registration_daily_quota ? String(settings.re_registration_daily_quota) : '')
     setRegStart(settings.registration_start?.slice(0, 10) ?? '')
     setRegEnd(settings.registration_end?.slice(0, 10) ?? '')
+    setVerifStart(settings.verification_start?.slice(0, 10) ?? '')
+    setVerifEnd(settings.verification_end?.slice(0, 10) ?? '')
+    setVerifHours(settings.verification_hours?.trim() || '08.00 - 12.00 WITA')
     setReRegStart(settings.re_registration_start?.slice(0, 10) ?? '')
     setReRegEnd(settings.re_registration_end?.slice(0, 10) ?? '')
+    setReRegHours(settings.re_registration_hours?.trim() || '08.00 - 12.00 WITA')
     setEditMode(true)
   }
 
@@ -134,9 +151,26 @@ export default function SystemStatePage() {
     const { error } = await updateSettings({ state: newState, updated_by: 'admin' })
     if (!error) {
       setStoreState(newState)
+      if (newState === 'verifikasi') {
+        const res = await syncVerifikasiQueue({
+          startDate: settings?.verification_start?.slice(0, 10),
+          jamKedatangan: settings?.verification_hours?.trim() || '08.00 - 12.00 WITA',
+          maxPerDay: settings?.verification_daily_quota ?? 0,
+        })
+        setSaving(false)
+        if (res.error) {
+          showToast('Status diubah ke Verifikasi, namun sinkron antrian gagal: ' + res.error, 'error')
+        } else if (res.total > 0) {
+          showToast(`Verifikasi aktif · ${res.total} pendaftar menunggu masuk antrian verifikasi`, 'success')
+        } else {
+          showToast('Status diubah ke Verifikasi (belum ada pendaftar berstatus Menunggu)', 'success')
+        }
+        return
+      }
       if (newState === 'daftar_ulang') {
         const res = await syncLulusQueue({
           startDate: settings?.re_registration_start?.slice(0, 10),
+          jamKedatangan: settings?.re_registration_hours?.trim() || '08.00 - 12.00 WITA',
           maxPerDay: settings?.re_registration_daily_quota ?? 0,
         })
         setSaving(false)
@@ -248,26 +282,50 @@ export default function SystemStatePage() {
 
   const handleSaveSettings = async () => {
     setSaving(true)
+    const parsedVerifDailyQuota = Math.max(0, Number(verifDailyQuota) || 0)
     const parsedDailyQuota = Math.max(0, Number(dailyQuota) || 0)
+    const nextVerifStart = verifStart ? new Date(`${verifStart}T00:00:00`).toISOString() : undefined
+    const nextVerifEnd = verifEnd ? new Date(`${verifEnd}T23:59:59`).toISOString() : undefined
+    const cleanVerifHours = verifHours.trim() || '08.00 - 12.00 WITA'
     const nextReRegStart = reRegStart ? new Date(`${reRegStart}T00:00:00`).toISOString() : undefined
     const nextReRegEnd = reRegEnd ? new Date(`${reRegEnd}T23:59:59`).toISOString() : undefined
+    const cleanReRegHours = reRegHours.trim() || '08.00 - 12.00 WITA'
+
     const { error } = await updateSettings({
       registration_quota: Number(quota),
+      verification_daily_quota: parsedVerifDailyQuota,
       re_registration_daily_quota: parsedDailyQuota,
       registration_start: regStart ? new Date(`${regStart}T00:00:00`).toISOString() : undefined,
       registration_end: regEnd ? new Date(`${regEnd}T23:59:59`).toISOString() : undefined,
+      verification_start: nextVerifStart,
+      verification_end: nextVerifEnd,
+      verification_hours: cleanVerifHours,
       re_registration_start: nextReRegStart,
       re_registration_end: nextReRegEnd,
+      re_registration_hours: cleanReRegHours,
       updated_by: 'admin',
     })
     if (!error) {
+      setVerificationSchedule(nextVerifStart ?? null, nextVerifEnd ?? null, cleanVerifHours, parsedVerifDailyQuota)
       setReRegistrationDates(nextReRegStart ?? null, nextReRegEnd ?? null)
+      setReRegistrationHours(cleanReRegHours)
+      if (verifStart && settings?.state === 'verifikasi') {
+        await syncVerifikasiQueue({
+          startDate: verifStart,
+          jamKedatangan: cleanVerifHours,
+          maxPerDay: parsedVerifDailyQuota,
+        })
+      }
       if (reRegStart && (settings?.state === 'daftar_ulang' || settings?.state === 'pengumuman_kelulusan')) {
-        await syncLulusQueue({ startDate: reRegStart, maxPerDay: parsedDailyQuota })
+        await syncLulusQueue({
+          startDate: reRegStart,
+          jamKedatangan: cleanReRegHours,
+          maxPerDay: parsedDailyQuota,
+        })
       }
       setSaving(false)
       setEditMode(false)
-      showToast('Pengaturan & jadwal daftar ulang disimpan', 'success')
+      showToast('Pengaturan kuota, jadwal verifikasi, dan daftar ulang disimpan', 'success')
     } else {
       setSaving(false)
       showToast('Gagal menyimpan: ' + error, 'error')
@@ -1111,11 +1169,16 @@ export default function SystemStatePage() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {[
                 { label: 'Kuota total', value: settings?.registration_quota ? `${settings.registration_quota} siswa` : '—', icon: Users },
-                { label: 'Kuota daftar ulang per hari', value: settings?.re_registration_daily_quota ? `${settings.re_registration_daily_quota} siswa / hari` : 'Semua dalam 1 hari', icon: Users },
                 { label: 'Buka pendaftaran', value: fmt(settings?.registration_start), icon: Calendar },
                 { label: 'Tutup pendaftaran', value: fmt(settings?.registration_end), icon: Calendar },
-                { label: 'Hari & tanggal daftar ulang', value: settings?.re_registration_start ? formatIndonesianFullDate(settings.re_registration_start) : '—', icon: Calendar },
-                { label: 'Tutup daftar ulang', value: settings?.re_registration_end ? formatIndonesianFullDate(settings.re_registration_end) : '—', icon: Calendar },
+                { label: 'Mulai verifikasi berkas', value: settings?.verification_start ? formatIndonesianFullDate(settings.verification_start) : '—', icon: Calendar },
+                { label: 'Selesai verifikasi berkas', value: settings?.verification_end ? formatIndonesianFullDate(settings.verification_end) : '—', icon: Calendar },
+                { label: 'Jam verifikasi berkas', value: formatPeriodHoursLabel(settings?.verification_hours), icon: Clock },
+                { label: 'Kuota verifikasi per hari', value: settings?.verification_daily_quota ? `${settings.verification_daily_quota} siswa / hari` : 'Semua dalam 1 hari', icon: Users },
+                { label: 'Mulai daftar ulang', value: settings?.re_registration_start ? formatIndonesianFullDate(settings.re_registration_start) : '—', icon: Calendar },
+                { label: 'Selesai daftar ulang', value: settings?.re_registration_end ? formatIndonesianFullDate(settings.re_registration_end) : '—', icon: Calendar },
+                { label: 'Jam daftar ulang', value: formatPeriodHoursLabel(settings?.re_registration_hours), icon: Clock },
+                { label: 'Kuota daftar ulang per hari', value: settings?.re_registration_daily_quota ? `${settings.re_registration_daily_quota} siswa / hari` : 'Semua dalam 1 hari', icon: Users },
               ].map((item) => (
                 <div
                   key={item.label}
@@ -1123,6 +1186,7 @@ export default function SystemStatePage() {
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
+                    gap: 12,
                     padding: '10px 14px',
                     background: '#f8fafc',
                     border: '1px solid #e2e8f0',
@@ -1130,52 +1194,117 @@ export default function SystemStatePage() {
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <item.icon size={14} strokeWidth={1.75} style={{ color: '#64748b' }} />
+                    <item.icon size={14} strokeWidth={1.75} style={{ color: '#64748b', flexShrink: 0 }} />
                     <span style={{ fontSize: '0.8125rem', color: '#475569', fontWeight: 500 }}>{item.label}</span>
                   </div>
-                  <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
+                  <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#0f172a', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
                     {item.value}
                   </span>
                 </div>
               ))}
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div>
                 <label style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: 6 }}>
                   Kuota total siswa
                 </label>
                 <input type="number" value={quota} onChange={(e) => setQuota(e.target.value)} min={1} max={500} />
               </div>
-              <div>
-                <label style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: 6 }}>
-                  Kuota daftar ulang per hari (opsional)
-                </label>
-                <input
-                  type="number"
-                  value={dailyQuota}
-                  onChange={(e) => setDailyQuota(e.target.value)}
-                  min={0}
-                  max={500}
-                  placeholder="Contoh: 40 (kosong / 0 = semua 1 hari)"
-                />
-                <p style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 4, lineHeight: 1.45 }}>
-                  Jika diisi (mis. 40), antrian 001–040 masuk Hari 1, 041–080 masuk Hari 2, dst. (hari Minggu dilewati otomatis).
+
+              {/* Blok 1: Pendaftaran */}
+              <div style={{ padding: 12, borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <p style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#0f172a' }}>Periode pendaftaran</p>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <div>
+                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: '#475569', display: 'block', marginBottom: 4 }}>Buka pendaftaran</label>
+                    <input type="date" value={regStart} onChange={(e) => setRegStart(e.target.value)} />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: '#475569', display: 'block', marginBottom: 4 }}>Tutup pendaftaran</label>
+                    <input type="date" value={regEnd} onChange={(e) => setRegEnd(e.target.value)} />
+                  </div>
+                </div>
+              </div>
+
+              {/* Blok 2: Verifikasi Berkas */}
+              <div style={{ padding: 12, borderRadius: 10, background: '#f0f9ff', border: '1px solid #bae6fd', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <p style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#0369a1' }}>Tahap 1 · Jadwal verifikasi berkas</p>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <div>
+                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: 4 }}>Mulai verifikasi</label>
+                    <input type="date" value={verifStart} onChange={(e) => setVerifStart(e.target.value)} />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: 4 }}>Selesai verifikasi</label>
+                    <input type="date" value={verifEnd} onChange={(e) => setVerifEnd(e.target.value)} />
+                  </div>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <div>
+                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: 4 }}>Jam kedatangan</label>
+                    <input
+                      value={verifHours}
+                      onChange={(e) => setVerifHours(e.target.value)}
+                      placeholder="08.00 - 12.00 WITA"
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: 4 }}>Kuota per hari (opsional)</label>
+                    <input
+                      type="number"
+                      value={verifDailyQuota}
+                      onChange={(e) => setVerifDailyQuota(e.target.value)}
+                      min={0}
+                      max={500}
+                      placeholder="0 = semua 1 hari"
+                    />
+                  </div>
+                </div>
+                <p style={{ fontSize: '0.75rem', color: '#475569', lineHeight: 1.45 }}>
+                  Bawaan otomatis: Senin–Kamis 08.00 - 12.00 WITA, Jumat 08.00 - 11.00 WITA. Jadwal & jam ini otomatis tercantum di pesan WhatsApp konfirmasi pendaftaran dan halaman Cek Status.
                 </p>
               </div>
-              {[
-                { label: 'Buka pendaftaran', val: regStart, set: setRegStart },
-                { label: 'Tutup pendaftaran', val: regEnd, set: setRegEnd },
-                { label: 'Buka daftar ulang', val: reRegStart, set: setReRegStart },
-                { label: 'Tutup daftar ulang', val: reRegEnd, set: setReRegEnd },
-              ].map((f) => (
-                <div key={f.label}>
-                  <label style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: 6 }}>
-                    {f.label}
-                  </label>
-                  <input type="date" value={f.val} onChange={(e) => f.set(e.target.value)} />
+
+              {/* Blok 3: Daftar Ulang */}
+              <div style={{ padding: 12, borderRadius: 10, background: '#eff6ff', border: '1px solid #bfdbfe', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <p style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#1e40af' }}>Tahap 2 · Jadwal daftar ulang</p>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <div>
+                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: 4 }}>Mulai daftar ulang</label>
+                    <input type="date" value={reRegStart} onChange={(e) => setReRegStart(e.target.value)} />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: 4 }}>Selesai daftar ulang</label>
+                    <input type="date" value={reRegEnd} onChange={(e) => setReRegEnd(e.target.value)} />
+                  </div>
                 </div>
-              ))}
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <div>
+                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: 4 }}>Jam kedatangan</label>
+                    <input
+                      value={reRegHours}
+                      onChange={(e) => setReRegHours(e.target.value)}
+                      placeholder="08.00 - 12.00 WITA"
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.75rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: 4 }}>Kuota per hari (opsional)</label>
+                    <input
+                      type="number"
+                      value={dailyQuota}
+                      onChange={(e) => setDailyQuota(e.target.value)}
+                      min={0}
+                      max={500}
+                      placeholder="0 = semua 1 hari"
+                    />
+                  </div>
+                </div>
+                <p style={{ fontSize: '0.75rem', color: '#475569', lineHeight: 1.45 }}>
+                  Jika kuota harian diisi (mis. 40), antrian 001–040 masuk Hari 1, 041–080 masuk Hari 2, dst. (hari Minggu dilewati otomatis).
+                </p>
+              </div>
+
               <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
                 <button
                   type="button"

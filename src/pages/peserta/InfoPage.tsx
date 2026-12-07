@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase, isSupabaseConfigured } from '@/lib/supabase'
 import { useSystemStore } from '@/store'
+import { formatPeriodHoursLabel } from '@/lib/queueSync'
 import type { Announcement, SystemSettings } from '@/types'
 import {
   Megaphone, CalendarDays, Info, AlertTriangle,
@@ -171,8 +172,8 @@ export default function InfoPage() {
             </div>
           </div>
 
-          {(settings?.registration_start || settings?.re_registration_start) && (
-            <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid #f1f5f9', fontSize: '0.8125rem', color: '#475569', display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {(settings?.registration_start || settings?.verification_start || settings?.re_registration_start) && (
+            <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid #f1f5f9', fontSize: '0.8125rem', color: '#475569', display: 'flex', flexDirection: 'column', gap: 8 }}>
               {settings.registration_start && (
                 <p>
                   Pendaftaran:{' '}
@@ -181,12 +182,26 @@ export default function InfoPage() {
                   </strong>
                 </p>
               )}
+              {settings.verification_start && (
+                <p>
+                  Verifikasi berkas:{' '}
+                  <strong style={{ fontWeight: 600, color: '#0f172a' }}>
+                    {fmtDate(settings.verification_start)}
+                    {settings.verification_end ? ` – ${fmtDate(settings.verification_end)}` : ''}
+                  </strong>
+                  {' · '}
+                  {formatPeriodHoursLabel(settings.verification_hours)}
+                </p>
+              )}
               {settings.re_registration_start && (
                 <p>
                   Daftar ulang:{' '}
                   <strong style={{ fontWeight: 600, color: '#0f172a' }}>
-                    {fmtDate(settings.re_registration_start)} – {fmtDate(settings.re_registration_end)}
+                    {fmtDate(settings.re_registration_start)}
+                    {settings.re_registration_end ? ` – ${fmtDate(settings.re_registration_end)}` : ''}
                   </strong>
+                  {' · '}
+                  {formatPeriodHoursLabel(settings.re_registration_hours)}
                 </p>
               )}
             </div>

@@ -15,7 +15,9 @@ export default function SystemProvider({ children }: { children: React.ReactNode
     setActiveJalur,
     setStudentUploadEnabled,
     setWaAutoEnabled,
+    setVerificationSchedule,
     setReRegistrationDates,
+    setReRegistrationHours,
   } = useSystemStore()
 
   useEffect(() => {
@@ -41,10 +43,21 @@ export default function SystemProvider({ children }: { children: React.ReactNode
         if (typeof data.wa_auto_enabled === 'boolean') {
           setWaAutoEnabled(data.wa_auto_enabled)
         }
+        setVerificationSchedule(
+          (data.verification_start as string | null) ?? null,
+          (data.verification_end as string | null) ?? null,
+          typeof data.verification_hours === 'string' && data.verification_hours.trim()
+            ? data.verification_hours.trim()
+            : '08.00 - 12.00 WITA',
+          typeof data.verification_daily_quota === 'number' ? data.verification_daily_quota : 0
+        )
         setReRegistrationDates(
           (data.re_registration_start as string | null) ?? null,
           (data.re_registration_end as string | null) ?? null
         )
+        if (typeof data.re_registration_hours === 'string' && data.re_registration_hours.trim()) {
+          setReRegistrationHours(data.re_registration_hours.trim())
+        }
       }
     }
 
@@ -64,7 +77,17 @@ export default function SystemProvider({ children }: { children: React.ReactNode
     return () => {
       supabase.removeChannel(channel)
     }
-  }, [setState, setAcademicYear, setQuota, setActiveJalur, setStudentUploadEnabled, setWaAutoEnabled, setReRegistrationDates])
+  }, [
+    setState,
+    setAcademicYear,
+    setQuota,
+    setActiveJalur,
+    setStudentUploadEnabled,
+    setWaAutoEnabled,
+    setVerificationSchedule,
+    setReRegistrationDates,
+    setReRegistrationHours,
+  ])
 
   return <>{children}</>
 }

@@ -18,12 +18,17 @@ export interface SystemSettings {
   registration_quota: number
   active_jalur?: JalurPendaftaran[]
   student_upload_enabled?: boolean
+  verification_daily_quota?: number
   re_registration_daily_quota?: number
   wa_auto_enabled?: boolean
   registration_start?: string
   registration_end?: string
+  verification_start?: string
+  verification_end?: string
+  verification_hours?: string
   re_registration_start?: string
   re_registration_end?: string
+  re_registration_hours?: string
   updated_at: string
   updated_by?: string
 }
@@ -209,12 +214,17 @@ export interface DaftarUlang {
 }
 
 // ---------- Antrian ----------
+export type QueueType = 'verifikasi' | 'daftar_ulang'
+
 export interface QueueItem {
   id: string
-  daftar_ulang_id: string
+  queue_type?: QueueType
+  daftar_ulang_id?: string | null
   registration_id: string
   nomor_antrian: string
   nama_peserta: string
+  jadwal_tanggal?: string | null
+  jam_kedatangan?: string | null
   status: 'menunggu' | 'dipanggil' | 'hadir' | 'selesai' | 'lewat'
   call_time?: string
   finish_time?: string
@@ -244,6 +254,7 @@ export interface LookupRegistrationResult {
   }>
   kelulusan: KelulusanData | null
   daftar_ulang: DaftarUlang | null
+  antrian_verifikasi?: QueueItem | null
   antrian: QueueItem | null
 }
 

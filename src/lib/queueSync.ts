@@ -1,5 +1,53 @@
 import { supabase } from '@/lib/supabase'
 
+export const DEFAULT_WEEKDAY_HOURS = '08.00 - 12.00 WITA'
+export const DEFAULT_FRIDAY_HOURS = '08.00 - 11.00 WITA'
+export const DEFAULT_PERIOD_HOURS = 'Senin–Kamis 08.00 - 12.00 WITA · Jumat 08.00 - 11.00 WITA'
+
+function isStandardDefaultHours(raw?: string | null): boolean {
+  const clean = (raw ?? '').trim().toLowerCase()
+  if (!clean) return true
+  if (clean === '08.00 - 12.00 wita' || clean === '08:00 - 12:00 wita') return true
+  if (clean.includes('senin') && clean.includes('jumat')) return true
+  return false
+}
+
+/**
+ * Tentukan jam kedatangan otomatis berdasarkan hari pada tanggal tersebut:
+ * - Senin–Kamis (dan Sabtu): 08.00 - 12.00 WITA
+ * - Jumat: 08.00 - 11.00 WITA
+ * Jika panitia mengetik jam kustom di luar bawaan standar, jam kustom tetap dihormati.
+ */
+export function resolveServiceHoursForDate(
+  dateRaw?: string | null,
+  configuredHours?: string | null
+): string {
+  const trimmed = configuredHours?.trim() || ''
+  if (!isStandardDefaultHours(trimmed)) {
+    return trimmed
+  }
+  if (!dateRaw) {
+    return DEFAULT_PERIOD_HOURS
+  }
+  const datePart = dateRaw.slice(0, 10)
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(datePart)
+  const d = match
+    ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+    : new Date(dateRaw)
+
+  if (Number.isNaN(d.getTime())) {
+    return trimmed || DEFAULT_WEEKDAY_HOURS
+  }
+  // 5 = Jumat
+  return d.getDay() === 5 ? DEFAULT_FRIDAY_HOURS : DEFAULT_WEEKDAY_HOURS
+}
+
+export function formatPeriodHoursLabel(configuredHours?: string | null): string {
+  const trimmed = configuredHours?.trim() || ''
+  if (!isStandardDefaultHours(trimmed)) return trimmed
+  return DEFAULT_PERIOD_HOURS
+}
+
 /**
  * Format tanggal (YYYY-MM-DD atau ISO string) menjadi "Hari, DD Bulan YYYY" bahasa Indonesia.
  * Aman dari pergeseran zona waktu untuk string YYYY-MM-DD.
@@ -21,7 +69,7 @@ export function formatIndonesianFullDate(raw?: string | null): string {
   })
 }
 
-function addWorkingDays(startYmd: string, workingDayOffset: number): string {
+export function addWorkingDays(startYmd: string, workingDayOffset: number): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(startYmd.slice(0, 10))
   const d = match
     ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
@@ -75,6 +123,142 @@ export function extractQueueNumberFromReg(
   }
   const fallback = fallbackIndex + 1
   return fallback < 1000 ? String(fallback).padStart(3, '0') : String(fallback)
+}
+
+/**
+ * Hitung estimasi tanggal kedatangan verifikasi berdasarkan nomor pendaftaran (SPMB-001 -> urutan 1),
+ * tanggal mulai verifikasi, dan kuota harian (lewati Minggu).
+ */
+export function computeDateForRegistrationNumber(
+  registrationNumber?: string | null,
+  startDate?: string | null,
+  maxPerDay = 0
+): string | null {
+  if (!startDate) return null
+  const base = startDate.slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(base)) return null
+  if (!maxPerDay || maxPerDay <= 0) return base
+
+  const match = /(\d+)$/.exec((registrationNumber ?? '').trim())
+  const seq = match ? Number.parseInt(match[1], 10) : 1
+  const index = Number.isNaN(seq) || seq < 1 ? 0 : seq - 1
+  const dayOffset = Math.floor(index / maxPerDay)
+  return addWorkingDays(base, dayOffset)
+}
+
+/**
+ * Membuat / menyinkronkan nomor antrian VERIFIKASI BERKAS untuk pendaftar berstatus Menunggu ('submitted').
+ * Baris antrian verifikasi yang sudah ada untuk peserta yang baru saja diverifikasi tetap dijaga riwayatnya.
+ * Nomor antrian otomatis mengikuti kode angka nomor pendaftaran (SPMB-001 -> 001).
+ */
+export async function syncVerifikasiQueue(options: SyncQueueOptions = {}): Promise<SyncQueueResult> {
+  try {
+    const todayYmd = new Date().toISOString().slice(0, 10)
+    const baseDate = options.startDate?.slice(0, 10) || todayYmd
+    const configuredJam = options.jamKedatangan?.trim() || undefined
+    const maxPerDay = options.maxPerDay && options.maxPerDay > 0 ? options.maxPerDay : 0
+
+    // 1. Ambil seluruh pendaftar berstatus Menunggu ('submitted')
+    const { data: regs, error: regErr } = await supabase
+      .from('registrations')
+      .select('id, registration_number, nama_lengkap, data_diri, submitted_at, created_at')
+      .eq('status', 'submitted')
+
+    if (regErr) return { total: 0, created: 0, updated: 0, error: regErr.message }
+
+    interface StudentEntry {
+      registration_id: string
+      registration_number: string | null
+      nama: string
+      sortNum: number
+      sortTime: number
+    }
+
+    const students: StudentEntry[] = (regs ?? [])
+      .map((reg: Record<string, unknown>) => {
+        const dd = reg.data_diri as { nama_lengkap?: string } | null
+        const regNumber = (reg.registration_number as string) || null
+        const nama = (reg.nama_lengkap as string) || dd?.nama_lengkap || 'Peserta'
+        const ts = (reg.submitted_at as string) || (reg.created_at as string) || ''
+        const numMatch = /(\d+)$/.exec((regNumber ?? '').trim())
+        const sortNum = numMatch ? Number.parseInt(numMatch[1], 10) : Number.MAX_SAFE_INTEGER
+        return {
+          registration_id: reg.id as string,
+          registration_number: regNumber,
+          nama,
+          sortNum,
+          sortTime: ts ? new Date(ts).getTime() : 0,
+        }
+      })
+      .sort((a, b) => (a.sortNum !== b.sortNum ? a.sortNum - b.sortNum : a.sortTime - b.sortTime))
+
+    if (students.length === 0) {
+      return { total: 0, created: 0, updated: 0, error: null }
+    }
+
+    // 2. Ambil baris antrian verifikasi yang sudah ada agar status dipanggil/hadir/selesai tidak tertimpa
+    const regIds = students.map((s) => s.registration_id)
+    const { data: existingAntrian, error: exErr } = await supabase
+      .from('antrian')
+      .select('id, registration_id, status')
+      .eq('queue_type', 'verifikasi')
+      .in('registration_id', regIds)
+
+    if (exErr) return { total: 0, created: 0, updated: 0, error: exErr.message }
+
+    const antrianMap = new Map<string, { id: string; status: string }>()
+    ;(existingAntrian ?? []).forEach((a) =>
+      antrianMap.set(a.registration_id as string, { id: a.id as string, status: a.status as string })
+    )
+
+    let created = 0
+    let updated = 0
+
+    for (let i = 0; i < students.length; i++) {
+      const s = students[i]
+      const nomor = extractQueueNumberFromReg(s.registration_number, i)
+      const dayOffset = maxPerDay > 0 ? Math.floor(i / maxPerDay) : 0
+      const jadwalTanggal = addWorkingDays(baseDate, dayOffset)
+      const jamForDay = resolveServiceHoursForDate(jadwalTanggal, configuredJam)
+
+      const existingRow = antrianMap.get(s.registration_id)
+      if (existingRow) {
+        const { error: updErr } = await supabase
+          .from('antrian')
+          .update({
+            nomor_antrian: nomor,
+            nama_peserta: s.nama,
+            jadwal_tanggal: jadwalTanggal,
+            jam_kedatangan: jamForDay,
+          })
+          .eq('id', existingRow.id)
+        if (updErr) return { total: students.length, created, updated, error: updErr.message }
+        updated++
+      } else {
+        const { error: insErr } = await supabase.from('antrian').insert({
+          queue_type: 'verifikasi',
+          daftar_ulang_id: null,
+          registration_id: s.registration_id,
+          nomor_antrian: nomor,
+          nama_peserta: s.nama,
+          jadwal_tanggal: jadwalTanggal,
+          jam_kedatangan: jamForDay,
+          status: 'menunggu',
+        })
+        if (insErr) return { total: students.length, created, updated, error: insErr.message }
+        created++
+      }
+    }
+
+    return { total: students.length, created, updated, error: null }
+  } catch (e: unknown) {
+    return {
+      total: 0,
+      created: 0,
+      updated: 0,
+      error: e instanceof Error ? e.message : 'Gagal menyinkronkan antrian verifikasi',
+    }
+  }
 }
 
 /**
@@ -138,11 +322,15 @@ export async function syncLulusQueue(options: SyncQueueOptions = {}): Promise<Sy
       return { total: 0, created: 0, updated: 0, error: null }
     }
 
-    // 2. Ambil daftar_ulang & antrian yang sudah ada agar status hadir/selesai tetap aman
+    // 2. Ambil daftar_ulang & antrian daftar_ulang yang sudah ada agar status hadir/selesai tetap aman
     const regIds = students.map((s) => s.registration_id)
     const [{ data: existingDU }, { data: existingAntrian }] = await Promise.all([
       supabase.from('daftar_ulang').select('id, registration_id, status_kehadiran').in('registration_id', regIds),
-      supabase.from('antrian').select('id, registration_id, daftar_ulang_id, status').in('registration_id', regIds),
+      supabase
+        .from('antrian')
+        .select('id, registration_id, daftar_ulang_id, status')
+        .eq('queue_type', 'daftar_ulang')
+        .in('registration_id', regIds),
     ])
 
     const duMap = new Map<string, { id: string; status_kehadiran: string }>()
@@ -159,6 +347,7 @@ export async function syncLulusQueue(options: SyncQueueOptions = {}): Promise<Sy
       const nomor = extractQueueNumberFromReg(s.registration_number, i)
       const dayOffset = maxPerDay > 0 ? Math.floor(i / maxPerDay) : 0
       const jadwalTanggal = addWorkingDays(baseDate, dayOffset)
+      const jamForDay = resolveServiceHoursForDate(jadwalTanggal, jam)
 
       const existingDuRow = duMap.get(s.registration_id)
 
@@ -166,8 +355,8 @@ export async function syncLulusQueue(options: SyncQueueOptions = {}): Promise<Sy
         registration_id: s.registration_id,
         nomor_antrian: nomor,
         jadwal_tanggal: jadwalTanggal,
+        jam_kedatangan: jamForDay,
       }
-      if (jam !== undefined) duPayload.jam_kedatangan = jam
       if (!existingDuRow) duPayload.status_kehadiran = 'belum_hadir'
 
       const { data: savedDu, error: duErr } = await supabase
@@ -182,22 +371,28 @@ export async function syncLulusQueue(options: SyncQueueOptions = {}): Promise<Sy
 
       const existingAntrianRow = antrianMap.get(s.registration_id)
       if (existingAntrianRow) {
+        const antUpd: Record<string, unknown> = {
+          daftar_ulang_id: savedDu.id,
+          nomor_antrian: nomor,
+          nama_peserta: s.nama,
+          jadwal_tanggal: jadwalTanggal,
+          jam_kedatangan: jamForDay,
+        }
         const { error: antErr } = await supabase
           .from('antrian')
-          .update({
-            daftar_ulang_id: savedDu.id,
-            nomor_antrian: nomor,
-            nama_peserta: s.nama,
-          })
+          .update(antUpd)
           .eq('id', existingAntrianRow.id)
         if (antErr) return { total: students.length, created, updated, error: antErr.message }
         updated++
       } else {
         const { error: antErr } = await supabase.from('antrian').insert({
+          queue_type: 'daftar_ulang',
           daftar_ulang_id: savedDu.id,
           registration_id: s.registration_id,
           nomor_antrian: nomor,
           nama_peserta: s.nama,
+          jadwal_tanggal: jadwalTanggal,
+          jam_kedatangan: jamForDay,
           status: 'menunggu',
         })
         if (antErr) return { total: students.length, created, updated, error: antErr.message }

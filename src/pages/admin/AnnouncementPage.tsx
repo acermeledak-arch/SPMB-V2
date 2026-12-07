@@ -28,6 +28,7 @@ interface KelulusanRow {
   wa_log: Required<WaLog>
   nomor_antrian: string
   jadwal_tanggal: string | null
+  jam_kedatangan: string | null
 }
 
 function formatMmSs(totalSec: number): string {
@@ -257,7 +258,7 @@ function AddModal({ onClose, onSave }: { onClose: () => void; onSave: () => void
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export default function AnnouncementPage() {
-  const { academicYear, waAutoEnabled, reRegistrationStart } = useSystemStore()
+  const { academicYear, waAutoEnabled, reRegistrationStart, reRegistrationHours } = useSystemStore()
   const [tab, setTab] = useState<Tab>('pengumuman')
   const [announcements, setAnnouncements] = useState<Announcement[]>([])
   const [kelulusan, setKelulusan] = useState<KelulusanRow[]>([])
@@ -305,7 +306,7 @@ export default function AnnouncementPage() {
     setLoading(true)
     const { data: regs, error } = await supabase
       .from('registrations')
-      .select('id, registration_number, no_hp, wa_log, data_diri, jalur_data, kelulusan(*), daftar_ulang(nomor_antrian, jadwal_tanggal)')
+      .select('id, registration_number, no_hp, wa_log, data_diri, jalur_data, kelulusan(*), daftar_ulang(nomor_antrian, jadwal_tanggal, jam_kedatangan)')
       .eq('status', 'verified')
       .order('created_at', { ascending: true })
 
@@ -317,7 +318,11 @@ export default function AnnouncementPage() {
       const rawK = r.kelulusan
       const k = (Array.isArray(rawK) ? rawK[0] : rawK) as { id?: string; status?: KelulusanRow['status'] } | null
       const rawDu = r.daftar_ulang
-      const du = (Array.isArray(rawDu) ? rawDu[0] : rawDu) as { nomor_antrian?: string; jadwal_tanggal?: string } | null
+      const du = (Array.isArray(rawDu) ? rawDu[0] : rawDu) as {
+        nomor_antrian?: string
+        jadwal_tanggal?: string
+        jam_kedatangan?: string
+      } | null
       const dd = r.data_diri as { nama_lengkap?: string; no_hp?: string } | null
       const jd = r.jalur_data as { jalur?: string } | null
       const regNumber = (r.registration_number as string) ?? '—'
@@ -332,11 +337,12 @@ export default function AnnouncementPage() {
         wa_log: normalizeWaLog(r.wa_log as WaLog | null),
         nomor_antrian: du?.nomor_antrian ?? extractQueueNumberFromReg(regNumber),
         jadwal_tanggal: du?.jadwal_tanggal ?? reRegistrationStart ?? null,
+        jam_kedatangan: du?.jam_kedatangan ?? reRegistrationHours ?? null,
       }
     })
     setKelulusan(rows)
     setLoading(false)
-  }, [reRegistrationStart])
+  }, [reRegistrationStart, reRegistrationHours])
 
   useEffect(() => { fetchAnnouncements() }, [fetchAnnouncements])
   useEffect(() => { if (tab === 'kelulusan') fetchKelulusan() }, [tab, fetchKelulusan])
@@ -477,6 +483,7 @@ export default function AnnouncementPage() {
         academicYear,
         nomorAntrian: row.nomor_antrian,
         jadwalTanggal: row.jadwal_tanggal,
+        jamKedatangan: row.jam_kedatangan,
         knownWaLog: row.wa_log,
       })
 

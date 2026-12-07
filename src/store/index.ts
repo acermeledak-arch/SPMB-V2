@@ -38,15 +38,27 @@ interface SystemStore {
   activeJalur: JalurPendaftaran[]
   studentUploadEnabled: boolean
   waAutoEnabled: boolean
+  verificationStart: string | null
+  verificationEnd: string | null
+  verificationHours: string
+  verificationDailyQuota: number
   reRegistrationStart: string | null
   reRegistrationEnd: string | null
+  reRegistrationHours: string
   setState: (state: SystemState) => void
   setAcademicYear: (year: string) => void
   setQuota: (quota: number) => void
   setActiveJalur: (jalur: JalurPendaftaran[]) => void
   setStudentUploadEnabled: (enabled: boolean) => void
   setWaAutoEnabled: (enabled: boolean) => void
+  setVerificationSchedule: (
+    start: string | null,
+    end: string | null,
+    hours?: string,
+    dailyQuota?: number
+  ) => void
   setReRegistrationDates: (start: string | null, end: string | null) => void
+  setReRegistrationHours: (hours: string) => void
 }
 
 export const useSystemStore = create<SystemStore>()(
@@ -58,16 +70,29 @@ export const useSystemStore = create<SystemStore>()(
       activeJalur: ['domisili', 'prestasi', 'afirmasi', 'mutasi'],
       studentUploadEnabled: true,
       waAutoEnabled: false,
+      verificationStart: null,
+      verificationEnd: null,
+      verificationHours: '08.00 - 12.00 WITA',
+      verificationDailyQuota: 0,
       reRegistrationStart: null,
       reRegistrationEnd: null,
+      reRegistrationHours: '08.00 - 12.00 WITA',
       setState: (state) => set({ state }),
       setAcademicYear: (academicYear) => set({ academicYear }),
       setQuota: (quota) => set({ quota }),
       setActiveJalur: (activeJalur) => set({ activeJalur }),
       setStudentUploadEnabled: (studentUploadEnabled) => set({ studentUploadEnabled }),
       setWaAutoEnabled: (waAutoEnabled) => set({ waAutoEnabled }),
+      setVerificationSchedule: (verificationStart, verificationEnd, hours, dailyQuota) =>
+        set((prev) => ({
+          verificationStart,
+          verificationEnd,
+          verificationHours: hours !== undefined ? hours : prev.verificationHours,
+          verificationDailyQuota: dailyQuota !== undefined ? dailyQuota : prev.verificationDailyQuota,
+        })),
       setReRegistrationDates: (reRegistrationStart, reRegistrationEnd) =>
         set({ reRegistrationStart, reRegistrationEnd }),
+      setReRegistrationHours: (reRegistrationHours) => set({ reRegistrationHours }),
     }),
     { name: 'spmb-v2-system' }
   )

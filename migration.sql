@@ -41,12 +41,17 @@ CREATE TABLE IF NOT EXISTS public.system_settings (
   registration_quota          INTEGER NOT NULL DEFAULT 160,
   active_jalur                TEXT[] NOT NULL DEFAULT ARRAY['domisili','prestasi','afirmasi','mutasi'],
   student_upload_enabled      BOOLEAN NOT NULL DEFAULT TRUE,
+  verification_daily_quota    INTEGER NOT NULL DEFAULT 0,
   re_registration_daily_quota INTEGER NOT NULL DEFAULT 0,
   wa_auto_enabled             BOOLEAN NOT NULL DEFAULT FALSE,
   registration_start          TIMESTAMPTZ,
   registration_end            TIMESTAMPTZ,
+  verification_start          TIMESTAMPTZ,
+  verification_end            TIMESTAMPTZ,
+  verification_hours          TEXT NOT NULL DEFAULT '08.00 - 12.00 WITA',
   re_registration_start       TIMESTAMPTZ,
   re_registration_end         TIMESTAMPTZ,
+  re_registration_hours       TEXT NOT NULL DEFAULT '08.00 - 12.00 WITA',
   updated_at                  TIMESTAMPTZ DEFAULT NOW(),
   updated_by                  TEXT DEFAULT 'admin'
 );
@@ -56,9 +61,19 @@ ALTER TABLE public.system_settings
 ALTER TABLE public.system_settings
   ADD COLUMN IF NOT EXISTS student_upload_enabled BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE public.system_settings
+  ADD COLUMN IF NOT EXISTS verification_daily_quota INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE public.system_settings
   ADD COLUMN IF NOT EXISTS re_registration_daily_quota INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE public.system_settings
   ADD COLUMN IF NOT EXISTS wa_auto_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.system_settings
+  ADD COLUMN IF NOT EXISTS verification_start TIMESTAMPTZ;
+ALTER TABLE public.system_settings
+  ADD COLUMN IF NOT EXISTS verification_end TIMESTAMPTZ;
+ALTER TABLE public.system_settings
+  ADD COLUMN IF NOT EXISTS verification_hours TEXT NOT NULL DEFAULT '08.00 - 12.00 WITA';
+ALTER TABLE public.system_settings
+  ADD COLUMN IF NOT EXISTS re_registration_hours TEXT NOT NULL DEFAULT '08.00 - 12.00 WITA';
 
 -- Seed 1 baris awal hanya jika tabel masih kosong
 INSERT INTO public.system_settings (academic_year, state, registration_quota)
@@ -210,20 +225,35 @@ CREATE TABLE IF NOT EXISTS public.daftar_ulang (
 
 
 -- ══════════════════════════════════════════════════════════════
--- 7. ANTRIAN (untuk Layar Display & Daftar Ulang Realtime)
+-- 7. ANTRIAN (untuk Layar Display, Verifikasi Berkas & Daftar Ulang Realtime)
 -- ══════════════════════════════════════════════════════════════
 CREATE TABLE IF NOT EXISTS public.antrian (
   id               UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-  daftar_ulang_id  UUID NOT NULL REFERENCES public.daftar_ulang(id) ON DELETE CASCADE,
+  queue_type       TEXT NOT NULL DEFAULT 'daftar_ulang'
+                     CHECK (queue_type IN ('verifikasi','daftar_ulang')),
+  daftar_ulang_id  UUID REFERENCES public.daftar_ulang(id) ON DELETE CASCADE,
   registration_id  UUID NOT NULL REFERENCES public.registrations(id) ON DELETE CASCADE,
   nomor_antrian    TEXT NOT NULL,
   nama_peserta     TEXT NOT NULL,
+  jadwal_tanggal   DATE,
+  jam_kedatangan   TEXT,
   status           TEXT NOT NULL DEFAULT 'menunggu'
                      CHECK (status IN ('menunggu','dipanggil','hadir','selesai','lewat')),
   call_time        TIMESTAMPTZ,
   finish_time      TIMESTAMPTZ,
   created_at       TIMESTAMPTZ DEFAULT NOW()
 );
+
+ALTER TABLE public.antrian
+  ADD COLUMN IF NOT EXISTS queue_type TEXT NOT NULL DEFAULT 'daftar_ulang';
+ALTER TABLE public.antrian
+  ADD COLUMN IF NOT EXISTS jadwal_tanggal DATE;
+ALTER TABLE public.antrian
+  ADD COLUMN IF NOT EXISTS jam_kedatangan TEXT;
+ALTER TABLE public.antrian
+  ALTER COLUMN daftar_ulang_id DROP NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_antrian_type_reg ON public.antrian (queue_type, registration_id);
 
 
 -- ══════════════════════════════════════════════════════════════
@@ -505,10 +535,19 @@ BEGIN
           WHERE du.registration_id = r.id
           LIMIT 1
         ),
+        'antrian_verifikasi', (
+          SELECT row_to_json(av.*)
+          FROM public.antrian av
+          WHERE av.registration_id = r.id
+            AND av.queue_type = 'verifikasi'
+          ORDER BY av.created_at DESC
+          LIMIT 1
+        ),
         'antrian', (
           SELECT row_to_json(a.*)
           FROM public.antrian a
           WHERE a.registration_id = r.id
+            AND a.queue_type = 'daftar_ulang'
           ORDER BY a.created_at DESC
           LIMIT 1
         )

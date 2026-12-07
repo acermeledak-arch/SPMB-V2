@@ -1,5 +1,11 @@
 import { supabase } from '@/lib/supabase'
-import { formatIndonesianFullDate, extractQueueNumberFromReg } from '@/lib/queueSync'
+import {
+  formatIndonesianFullDate,
+  extractQueueNumberFromReg,
+  computeDateForRegistrationNumber,
+  resolveServiceHoursForDate,
+  formatPeriodHoursLabel,
+} from '@/lib/queueSync'
 import type { JalurPendaftaran, WaLog } from '@/types'
 
 export const MAX_AUTO_WA_PER_STUDENT = 3
@@ -178,6 +184,58 @@ async function sendLockedStudentWa(params: {
   return { ok: true, waLog: nextLog }
 }
 
+interface LiveScheduleSettings {
+  verification_start: string | null
+  verification_end: string | null
+  verification_hours: string
+  verification_daily_quota: number
+  re_registration_start: string | null
+  re_registration_end: string | null
+  re_registration_hours: string
+}
+
+async function fetchLiveScheduleSettings(): Promise<LiveScheduleSettings> {
+  const defaults: LiveScheduleSettings = {
+    verification_start: null,
+    verification_end: null,
+    verification_hours: '08.00 - 12.00 WITA',
+    verification_daily_quota: 0,
+    re_registration_start: null,
+    re_registration_end: null,
+    re_registration_hours: '08.00 - 12.00 WITA',
+  }
+  try {
+    const { data, error } = await supabase
+      .from('system_settings')
+      .select(
+        'verification_start, verification_end, verification_hours, verification_daily_quota, re_registration_start, re_registration_end, re_registration_hours'
+      )
+      .limit(1)
+      .maybeSingle()
+    if (!error && data) {
+      return {
+        verification_start: (data.verification_start as string | null) ?? null,
+        verification_end: (data.verification_end as string | null) ?? null,
+        verification_hours:
+          typeof data.verification_hours === 'string' && data.verification_hours.trim()
+            ? data.verification_hours.trim()
+            : defaults.verification_hours,
+        verification_daily_quota:
+          typeof data.verification_daily_quota === 'number' ? data.verification_daily_quota : 0,
+        re_registration_start: (data.re_registration_start as string | null) ?? null,
+        re_registration_end: (data.re_registration_end as string | null) ?? null,
+        re_registration_hours:
+          typeof data.re_registration_hours === 'string' && data.re_registration_hours.trim()
+            ? data.re_registration_hours.trim()
+            : defaults.re_registration_hours,
+      }
+    }
+  } catch {
+    // Fallback ke defaults bila kolom baru belum ditambahkan di Supabase
+  }
+  return defaults
+}
+
 // ─── Slot 1: Pendaftaran Berhasil ─────────────────────────────────────────────
 
 export async function sendDaftarWa(params: {
@@ -191,15 +249,49 @@ export async function sendDaftarWa(params: {
 }): Promise<WaSendResult> {
   const greeting = pickGreeting(params.registrationNumber + params.namaLengkap)
   const jalurLabel = params.jalur ? (JALUR_NAMES[params.jalur] ?? params.jalur) : 'SPMB'
+  const queueNo = extractQueueNumberFromReg(params.registrationNumber)
+  const sched = await fetchLiveScheduleSettings()
+
+  const assignedDate = computeDateForRegistrationNumber(
+    params.registrationNumber,
+    sched.verification_start,
+    sched.verification_daily_quota
+  )
+
+  const verifLines: string[] = []
+  verifLines.push(`• Nomor Antrian Verifikasi: *${queueNo}*`)
+  const isMultiDayUnassigned =
+    Boolean(sched.verification_start) &&
+    Boolean(sched.verification_end) &&
+    sched.verification_start!.slice(0, 10) !== sched.verification_end!.slice(0, 10) &&
+    sched.verification_daily_quota <= 0
+
+  if (assignedDate && !isMultiDayUnassigned) {
+    verifLines.push(`• Hari & Tanggal Verifikasi: *${formatIndonesianFullDate(assignedDate)}*`)
+  }
+  if (sched.verification_start) {
+    const startLabel = formatIndonesianFullDate(sched.verification_start)
+    const endLabel = sched.verification_end ? formatIndonesianFullDate(sched.verification_end) : null
+    const periodLabel = endLabel && endLabel !== startLabel ? `${startLabel} s.d. ${endLabel}` : startLabel
+    verifLines.push(`• Periode Verifikasi: ${periodLabel}`)
+  }
+  const effectiveVerifHours = isMultiDayUnassigned
+    ? formatPeriodHoursLabel(sched.verification_hours)
+    : resolveServiceHoursForDate(assignedDate, sched.verification_hours)
+  verifLines.push(`• Jam Kedatangan: *${effectiveVerifHours}*`)
+  verifLines.push('• Lokasi: SMP Negeri 2 Kusan Hilir')
+
   const berkasNote = params.studentUploadEnabled === false
-    ? '\n\nMohon siapkan berkas fisik asli saat jadwal verifikasi atau daftar ulang di sekolah.'
-    : ''
+    ? '\n\nMohon hadir sesuai jadwal dengan membawa berkas fisik asli untuk diverifikasi panitia.'
+    : '\n\nMohon hadir sesuai jadwal verifikasi berkas dengan membawa berkas asli.'
 
   const message =
     `${greeting}, pendaftaran calon peserta didik atas nama *${params.namaLengkap}* di *SMP Negeri 2 Kusan Hilir* telah tercatat.\n\n` +
     `• No. Pendaftaran: *${params.registrationNumber}*\n` +
     `• Jalur: *${jalurLabel}*\n` +
-    `• Status: Menunggu verifikasi panitia${berkasNote}\n\n` +
+    `• Status: Menunggu verifikasi panitia\n\n` +
+    `*Jadwal Verifikasi Berkas:*\n` +
+    `${verifLines.join('\n')}${berkasNote}\n\n` +
     `Simpan nomor pendaftaran ini untuk memantau hasil di menu Cek Status pada website SPMB SMPN 2 Kusan Hilir.`
 
   return sendLockedStudentWa({
@@ -244,18 +336,32 @@ export async function sendKelulusanWa(params: {
   academicYear: string
   nomorAntrian?: string | null
   jadwalTanggal?: string | null
+  jamKedatangan?: string | null
   knownWaLog?: WaLog | null
 }): Promise<WaSendResult> {
   const greeting = pickGreeting(params.registrationId + params.namaLengkap)
   const queueNo = params.nomorAntrian || extractQueueNumberFromReg(params.registrationNumber)
-  const jadwalLine = params.jadwalTanggal
-    ? `• Hari & Tanggal: *${formatIndonesianFullDate(params.jadwalTanggal)}*\n`
+  const sched = await fetchLiveScheduleSettings()
+
+  const effectiveDate = params.jadwalTanggal || sched.re_registration_start
+  const effectiveHours = resolveServiceHoursForDate(
+    effectiveDate,
+    params.jamKedatangan?.trim() || sched.re_registration_hours
+  )
+
+  const jadwalLine = effectiveDate
+    ? `• Hari & Tanggal: *${formatIndonesianFullDate(effectiveDate)}*\n`
+    : ''
+  const jamLine = effectiveHours
+    ? `• Jam Kedatangan: *${effectiveHours}*\n`
     : ''
 
   const message =
     `${greeting}, selamat! *${params.namaLengkap}* (*${params.registrationNumber}*) dinyatakan *LULUS* seleksi SPMB SMP Negeri 2 Kusan Hilir Tahun Ajaran ${params.academicYear}.\n\n` +
+    `*Jadwal Daftar Ulang:*\n` +
     `• Nomor Antrian Daftar Ulang: *${queueNo}*\n` +
     `${jadwalLine}` +
+    `${jamLine}` +
     `• Lokasi: SMP Negeri 2 Kusan Hilir\n\n` +
     `Mohon hadir sesuai jadwal dengan membawa berkas asli. Informasi lengkap dapat dilihat di menu Cek Status pada website SPMB SMPN 2 Kusan Hilir.`
 

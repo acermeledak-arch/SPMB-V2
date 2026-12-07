@@ -4,7 +4,13 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { supabase, isSupabaseConfigured } from '@/lib/supabase'
 import { useWizardStore, useSystemStore } from '@/store'
 import { useDocumentTypes, getDocLabel } from '@/hooks/useDocumentTypes'
-import { formatIndonesianFullDate } from '@/lib/queueSync'
+import {
+  formatIndonesianFullDate,
+  extractQueueNumberFromReg,
+  computeDateForRegistrationNumber,
+  resolveServiceHoursForDate,
+  formatPeriodHoursLabel,
+} from '@/lib/queueSync'
 import ConfettiBurst from '@/components/ConfettiBurst'
 import type { LookupRegistrationResult } from '@/types'
 import {
@@ -95,7 +101,16 @@ const sectionTitleStyle: React.CSSProperties = {
 export default function StatusPage() {
   const navigate = useNavigate()
   const { lastRegistrationNumber, setLastRegistrationNumber } = useWizardStore()
-  const { state: systemState, academicYear, reRegistrationStart } = useSystemStore()
+  const {
+    state: systemState,
+    academicYear,
+    verificationStart,
+    verificationEnd,
+    verificationHours,
+    verificationDailyQuota,
+    reRegistrationStart,
+    reRegistrationHours,
+  } = useSystemStore()
   const { allTypes: docTypes } = useDocumentTypes()
 
   const [query, setQuery] = useState(lastRegistrationNumber ?? '')
@@ -340,7 +355,12 @@ export default function StatusPage() {
           <StatusResultView
             reg={activeReg}
             systemState={systemState}
+            verificationStart={verificationStart}
+            verificationEnd={verificationEnd}
+            verificationHours={verificationHours}
+            verificationDailyQuota={verificationDailyQuota}
             reRegistrationStart={reRegistrationStart}
+            reRegistrationHours={reRegistrationHours}
             docTypes={docTypes}
             onRefresh={() => performSearch(activeReg.registration_number)}
           />
@@ -355,13 +375,23 @@ export default function StatusPage() {
 function StatusResultView({
   reg,
   systemState,
+  verificationStart,
+  verificationEnd,
+  verificationHours,
+  verificationDailyQuota,
   reRegistrationStart,
+  reRegistrationHours,
   docTypes,
   onRefresh,
 }: {
   reg: LookupRegistrationResult
   systemState: string
+  verificationStart: string | null
+  verificationEnd: string | null
+  verificationHours: string
+  verificationDailyQuota: number
   reRegistrationStart: string | null
+  reRegistrationHours: string
   docTypes: ReturnType<typeof useDocumentTypes>['allTypes']
   onRefresh: () => void
 }) {
@@ -392,9 +422,43 @@ function StatusResultView({
   const antrian = reg.antrian
   const antrianCfg = antrian ? ANTRIAN_CONFIG[antrian.status] : null
   const queueNumber = antrian?.nomor_antrian ?? reg.daftar_ulang?.nomor_antrian ?? null
-  const scheduleDateRaw = reg.daftar_ulang?.jadwal_tanggal ?? reRegistrationStart
+  const scheduleDateRaw = reg.daftar_ulang?.jadwal_tanggal ?? antrian?.jadwal_tanggal ?? reRegistrationStart
   const formattedScheduleDate = scheduleDateRaw ? formatIndonesianFullDate(scheduleDateRaw) : 'Menunggu jadwal panitia'
-  const scheduleTime = reg.daftar_ulang?.jam_kedatangan ?? reg.kelulusan?.jam_kedatangan ?? null
+  const scheduleTime = resolveServiceHoursForDate(
+    scheduleDateRaw,
+    reg.daftar_ulang?.jam_kedatangan ??
+      antrian?.jam_kedatangan ??
+      reg.kelulusan?.jam_kedatangan ??
+      reRegistrationHours
+  )
+
+  // Data antrian & jadwal Verifikasi Berkas (Tahap 1)
+  const verifAntrian = reg.antrian_verifikasi ?? null
+  const verifAntrianCfg = verifAntrian ? ANTRIAN_CONFIG[verifAntrian.status] : null
+  const verifQueueNumber = verifAntrian?.nomor_antrian ?? extractQueueNumberFromReg(reg.registration_number)
+  const verifDateRaw =
+    verifAntrian?.jadwal_tanggal ??
+    computeDateForRegistrationNumber(reg.registration_number, verificationStart, verificationDailyQuota)
+  const verifFormattedDate = verifDateRaw ? formatIndonesianFullDate(verifDateRaw) : null
+  const verifPeriodText = verificationStart
+    ? verificationEnd && verificationEnd.slice(0, 10) !== verificationStart.slice(0, 10)
+      ? `${formatIndonesianFullDate(verificationStart)} s.d. ${formatIndonesianFullDate(verificationEnd)}`
+      : formatIndonesianFullDate(verificationStart)
+    : null
+  const isVerifMultiDayUnassigned =
+    !verifAntrian?.jadwal_tanggal &&
+    Boolean(verificationStart) &&
+    Boolean(verificationEnd) &&
+    verificationStart!.slice(0, 10) !== verificationEnd!.slice(0, 10) &&
+    verificationDailyQuota <= 0
+  const verifTime = isVerifMultiDayUnassigned
+    ? formatPeriodHoursLabel(verificationHours)
+    : resolveServiceHoursForDate(verifDateRaw, verifAntrian?.jam_kedatangan ?? verificationHours)
+  const showVerifQueueCard =
+    !isKelulusanStage &&
+    !isDaftarUlangStage &&
+    reg.status !== 'rejected' &&
+    (Boolean(verifAntrian) || Boolean(verificationStart) || systemState === 'verifikasi')
 
   return (
     <motion.div
@@ -574,6 +638,91 @@ function StatusResultView({
         </div>
       )}
 
+      {/* A2. Kartu Jadwal & Nomor Antrian Verifikasi Berkas (Tahap 1) */}
+      {showVerifQueueCard && (
+        <div style={cardStyle}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, paddingBottom: 12, borderBottom: '1px solid #f1f5f9', gap: 8 }}>
+            <h2 style={{ fontSize: '0.9375rem', fontWeight: 600, color: '#0f172a' }}>
+              Jadwal & antrian verifikasi berkas
+            </h2>
+            {verifAntrianCfg && (
+              <span
+                style={{
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  color: verifAntrianCfg.color,
+                  background: verifAntrianCfg.bg,
+                  border: `1px solid ${verifAntrianCfg.border}`,
+                  padding: '3px 10px',
+                  borderRadius: 999,
+                  flexShrink: 0,
+                }}
+              >
+                {verifAntrian?.status === 'selesai' ? 'Verifikasi selesai' : verifAntrianCfg.label}
+              </span>
+            )}
+          </div>
+
+          <div
+            style={{
+              background: '#1e40af',
+              borderRadius: 12,
+              padding: '16px 20px',
+              color: '#ffffff',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              marginBottom: 14,
+            }}
+          >
+            <div>
+              <p style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.8)', fontWeight: 500 }}>
+                Nomor antrian verifikasi
+              </p>
+              <p style={{ fontSize: '1.75rem', fontWeight: 700, letterSpacing: '0.02em', fontVariantNumeric: 'tabular-nums', marginTop: 2 }}>
+                {verifQueueNumber}
+              </p>
+            </div>
+            <div style={{ textAlign: 'right' }}>
+              <p style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.8)' }}>No. pendaftaran</p>
+              <p style={{ fontSize: '0.875rem', fontWeight: 600, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+                {reg.registration_number}
+              </p>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: '0.8125rem' }}>
+            {verifFormattedDate && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#0f172a' }}>
+                <CalendarDays size={15} strokeWidth={1.75} color="#1a56db" style={{ flexShrink: 0 }} />
+                <span>
+                  Hari & tanggal: <strong>{verifFormattedDate}</strong>
+                </span>
+              </div>
+            )}
+            {verifPeriodText && (!verifFormattedDate || verifPeriodText !== verifFormattedDate) && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#475569' }}>
+                <CalendarDays size={15} strokeWidth={1.75} color="#64748b" style={{ flexShrink: 0 }} />
+                <span>Periode verifikasi: {verifPeriodText}</span>
+              </div>
+            )}
+            {verifTime && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#0f172a' }}>
+                <Clock size={15} strokeWidth={1.75} color="#1a56db" style={{ flexShrink: 0 }} />
+                <span>
+                  Jam kedatangan: <strong>{verifTime}</strong>
+                </span>
+              </div>
+            )}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#475569' }}>
+              <MapPin size={15} strokeWidth={1.75} color="#64748b" style={{ flexShrink: 0 }} />
+              <span>Lokasi: SMP Negeri 2 Kusan Hilir</span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* B. Tahap Pengumuman Kelulusan: Pengumuman Kelulusan langsung di paling atas (tanpa box verifikasi) */}
       {isKelulusanStage && (
         <div style={cardStyle}>
@@ -654,7 +803,7 @@ function StatusResultView({
                     <strong>
                       {reg.kelulusan.jadwal_daftar_ulang || formatIndonesianFullDate(reRegistrationStart)}
                     </strong>
-                    {reg.kelulusan.jam_kedatangan ? ` (${reg.kelulusan.jam_kedatangan})` : ''}
+                    {scheduleTime ? ` (${scheduleTime})` : ''}
                   </p>
                 </div>
               )}

@@ -7,7 +7,7 @@ import { deleteFromGDrive } from '@/lib/gas'
 import { isWaAutoEnabledLive, sendDaftarWa } from '@/lib/whatsapp'
 import {
   CheckCircle2, Loader2, AlertCircle, AlertTriangle,
-  SearchCheck, Copy, Check, ChevronLeft, MessageSquare,
+  SearchCheck, Copy, Check, ChevronLeft,
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 
@@ -28,16 +28,16 @@ export default function StepSubmit({ onBack }: Props) {
   const [agreed, setAgreed] = useState(false)
   const [copied, setCopied] = useState(false)
   const [countdown, setCountdown] = useState(4)
-  const [waNotice, setWaNotice] = useState<'sending' | 'sent' | 'failed' | null>(null)
+  const [waSending, setWaSending] = useState(false)
 
   const goToStatus = useCallback(() => {
     reset()
     navigate('/status', { replace: true })
   }, [reset, navigate])
 
-  // Auto-redirect ke halaman status pendaftaran setelah pop-up berhasil tampil (tunggu pengiriman WA selesai)
+  // Auto-redirect ke halaman status pendaftaran setelah pop-up berhasil tampil
   useEffect(() => {
-    if (state !== 'done' || !regNumber || waNotice === 'sending') return
+    if (state !== 'done' || !regNumber || waSending) return
 
     if (countdown <= 0) {
       goToStatus()
@@ -49,7 +49,7 @@ export default function StepSubmit({ onBack }: Props) {
     }, 1000)
 
     return () => clearTimeout(timer)
-  }, [state, regNumber, countdown, waNotice, goToStatus])
+  }, [state, regNumber, countdown, waSending, goToStatus])
 
   async function handleSubmit() {
     if (!agreed) return
@@ -115,21 +115,22 @@ export default function StepSubmit({ onBack }: Props) {
       setCountdown(4)
       setState('done')
 
-      // Cek langsung status wa_auto_enabled dari DB agar tidak tertahan cache localStorage
+      // Cek langsung status wa_auto_enabled dari DB lalu kirim WA diam-diam di latar belakang
       const waActive = await isWaAutoEnabledLive(waAutoEnabled)
       if (waActive && result.id && registration.data_diri.no_hp) {
-        setWaNotice('sending')
-        const waRes = await sendDaftarWa({
-          registrationId: result.id,
-          registrationNumber: result.registration_number,
-          namaLengkap: registration.data_diri.nama_lengkap,
-          phone: registration.data_diri.no_hp,
-          jalur: registration.jalur_data?.jalur,
-          studentUploadEnabled,
-        })
-        setWaNotice(waRes.ok ? 'sent' : 'failed')
-      } else {
-        setWaNotice(null)
+        setWaSending(true)
+        try {
+          await sendDaftarWa({
+            registrationId: result.id,
+            registrationNumber: result.registration_number,
+            namaLengkap: registration.data_diri.nama_lengkap,
+            phone: registration.data_diri.no_hp,
+            jalur: registration.jalur_data?.jalur,
+            studentUploadEnabled,
+          })
+        } finally {
+          setWaSending(false)
+        }
       }
     } catch (err: unknown) {
       console.error('Submit error:', err)
@@ -368,7 +369,7 @@ export default function StepSubmit({ onBack }: Props) {
                   {regNumber}
                 </p>
                 <p style={{ color: 'rgba(255,255,255,0.82)', fontSize: '0.75rem', marginBottom: 12 }}>
-                  Angka belakang otomatis menjadi nomor antrian daftar ulang Anda
+                  Angka belakang otomatis menjadi nomor antrian verifikasi & daftar ulang Anda
                 </p>
                 <button
                   type="button"
@@ -392,40 +393,8 @@ export default function StepSubmit({ onBack }: Props) {
                 </button>
               </div>
 
-              {waNotice && (
-                <div
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 6,
-                    padding: '6px 12px',
-                    borderRadius: 999,
-                    marginBottom: 12,
-                    fontSize: '0.75rem',
-                    fontWeight: 600,
-                    background: waNotice === 'sent' ? '#f0fdf4' : waNotice === 'sending' ? '#eff6ff' : '#fffbeb',
-                    color: waNotice === 'sent' ? '#15803d' : waNotice === 'sending' ? '#1e40af' : '#b45309',
-                    border: `1px solid ${waNotice === 'sent' ? '#bbf7d0' : waNotice === 'sending' ? '#bfdbfe' : '#fde68a'}`,
-                  }}
-                >
-                  {waNotice === 'sending' ? (
-                    <Loader2 size={13} strokeWidth={2} style={{ animation: 'spin 0.8s linear infinite' }} />
-                  ) : (
-                    <MessageSquare size={13} strokeWidth={2} />
-                  )}
-                  {waNotice === 'sending'
-                    ? 'Mengirim bukti pendaftaran ke WhatsApp...'
-                    : waNotice === 'sent'
-                      ? 'Bukti nomor pendaftaran terkirim ke WhatsApp Anda'
-                      : 'Pendaftaran tersimpan (notifikasi WA tidak terkirim)'}
-                </div>
-              )}
-
               <p style={{ fontSize: '0.75rem', color: '#64748b', marginBottom: 14, fontVariantNumeric: 'tabular-nums' }}>
-                {waNotice === 'sending'
-                  ? 'Menunggu pengiriman pesan WhatsApp selesai...'
-                  : <>Mengalihkan otomatis ke halaman Cek Status dalam <strong style={{ color: '#1a56db' }}>{countdown}</strong> detik...</>}
+                Mengalihkan otomatis ke halaman Cek Status dalam <strong style={{ color: '#1a56db' }}>{countdown}</strong> detik...
               </p>
 
               <button
