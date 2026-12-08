@@ -10,6 +10,13 @@ import type { JalurPendaftaran, WaLog } from '@/types'
 
 export const MAX_AUTO_WA_PER_STUDENT = 3
 
+/**
+ * Slot 2 (WA Berkas Terverifikasi) sengaja dinonaktifkan tanpa dihapus,
+ * sehingga saat ini hanya Slot 1 (Daftar) & Slot 3 (Kelulusan) yang aktif.
+ * Ubah ke `true` kapan saja jika ingin mengaktifkan kembali Slot 2.
+ */
+export const WA_SLOT_VERIFIKASI_ENABLED = false
+
 export type WaSlot = 'daftar' | 'verifikasi' | 'kelulusan'
 
 export interface WaSendResult {
@@ -226,10 +233,11 @@ export async function sendDaftarWa(params: {
     `${greeting}, pendaftaran calon peserta didik atas nama *${params.namaLengkap}* di *SMP Negeri 2 Kusan Hilir* telah tercatat.\n\n` +
     `• No. Pendaftaran: *${params.registrationNumber}*\n` +
     `• Jalur: *${jalurLabel}*\n` +
-    `• Status: Menunggu verifikasi panitia\n\n` +
+    `• Status: Menunggu Verifikasi Berkas di Sekolah\n\n` +
     `*Jadwal Verifikasi Berkas Anda:*\n` +
     `${verifLines.join('\n')}${berkasNote}\n\n` +
-    `Simpan nomor pendaftaran ini untuk memantau hasil di menu Cek Status pada website SPMB SMPN 2 Kusan Hilir.`
+    `Simpan nomor pendaftaran ini untuk memantau hasil di menu Cek Status pada website SPMB SMPN 2 Kusan Hilir.\n\n` +
+    `Mohon simpan nomor ini sebagai *Panitia SPMB SMPN 2 Kusan Hilir* dan balas *OK* apabila jadwal sudah diterima.`
 
   return sendLockedStudentWa({
     registrationId: params.registrationId,
@@ -249,6 +257,9 @@ export async function sendVerifikasiWa(params: {
   phone: string
   knownWaLog?: WaLog | null
 }): Promise<WaSendResult> {
+  if (!WA_SLOT_VERIFIKASI_ENABLED) {
+    return { ok: false, skipped: true, reason: 'Slot WA verifikasi sedang dinonaktifkan.' }
+  }
   const greeting = pickGreeting(params.namaLengkap + params.registrationNumber)
   const message =
     `${greeting}, berkas pendaftaran atas nama *${params.namaLengkap}* (*${params.registrationNumber}*) telah *diverifikasi dan disetujui* oleh panitia SPMB SMP Negeri 2 Kusan Hilir.\n\n` +

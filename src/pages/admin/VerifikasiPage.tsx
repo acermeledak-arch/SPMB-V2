@@ -21,6 +21,7 @@ import {
   sendVerifikasiWa,
   canSendSlot,
   checkFonnteDeviceStatus,
+  WA_SLOT_VERIFIKASI_ENABLED,
   type FonnteDeviceStatus,
 } from '@/lib/whatsapp'
 import DocumentScannerModal from '@/components/DocumentScannerModal'
@@ -1839,7 +1840,7 @@ export default function VerifikasiPage() {
 
       if (r.status === 'submitted' && canSendSlot(r.wa_log, 'daftar').allowed) {
         tasks.push({ reg: r, slot: 'daftar', phone, nama, regNumber })
-      } else if (r.status === 'verified' && canSendSlot(r.wa_log, 'verifikasi').allowed) {
+      } else if (WA_SLOT_VERIFIKASI_ENABLED && r.status === 'verified' && canSendSlot(r.wa_log, 'verifikasi').allowed) {
         tasks.push({ reg: r, slot: 'verifikasi', phone, nama, regNumber })
       }
     }
@@ -2050,21 +2051,23 @@ export default function VerifikasiPage() {
     }
 
     let waSuffix = ''
-    const waActive = await isWaAutoEnabledLive(waAutoEnabled)
-    if (waActive) {
-      const phone = targetReg.data_diri?.no_hp ?? targetReg.no_hp ?? ''
-      const nama = targetReg.data_diri?.nama_lengkap ?? targetReg.nama_lengkap ?? 'Peserta'
-      const regNo = targetReg.registration_number ?? ''
-      if (phone && regNo) {
-        const waRes = await sendVerifikasiWa({
-          registrationId: targetReg.id,
-          registrationNumber: regNo,
-          namaLengkap: nama,
-          phone,
-          knownWaLog: targetReg.wa_log,
-        })
-        if (waRes.ok) waSuffix = ' · WA terkirim'
-        else if (!waRes.skipped && waRes.reason) waSuffix = ` · WA gagal (${waRes.reason})`
+    if (WA_SLOT_VERIFIKASI_ENABLED) {
+      const waActive = await isWaAutoEnabledLive(waAutoEnabled)
+      if (waActive) {
+        const phone = targetReg.data_diri?.no_hp ?? targetReg.no_hp ?? ''
+        const nama = targetReg.data_diri?.nama_lengkap ?? targetReg.nama_lengkap ?? 'Peserta'
+        const regNo = targetReg.registration_number ?? ''
+        if (phone && regNo) {
+          const waRes = await sendVerifikasiWa({
+            registrationId: targetReg.id,
+            registrationNumber: regNo,
+            namaLengkap: nama,
+            phone,
+            knownWaLog: targetReg.wa_log,
+          })
+          if (waRes.ok) waSuffix = ' · WA terkirim'
+          else if (!waRes.skipped && waRes.reason) waSuffix = ` · WA gagal (${waRes.reason})`
+        }
       }
     }
     setSaving(false)
@@ -3053,7 +3056,7 @@ export default function VerifikasiPage() {
                             : `${uploadedCount} berkas`}
                         </span>
                         {((reg.status === 'submitted' && canSendSlot(reg.wa_log, 'daftar').allowed) ||
-                          (reg.status === 'verified' && canSendSlot(reg.wa_log, 'verifikasi').allowed)) && (
+                          (WA_SLOT_VERIFIKASI_ENABLED && reg.status === 'verified' && canSendSlot(reg.wa_log, 'verifikasi').allowed)) && (
                           <span
                             style={{
                               fontSize: '0.75rem',

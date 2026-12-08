@@ -271,7 +271,7 @@ export default function SystemStatePage() {
     if (!error) {
       showToast(
         next
-          ? 'Notifikasi WhatsApp otomatis diaktifkan (maks. 3 pesan/siswa)'
+          ? 'Notifikasi WhatsApp otomatis diaktifkan (Slot Daftar & Kelulusan)'
           : 'Notifikasi WhatsApp otomatis dimatikan',
         'success'
       )
@@ -938,7 +938,7 @@ export default function SystemStatePage() {
                 Notifikasi WhatsApp otomatis (Fonnte)
               </h2>
               <p style={{ fontSize: '0.8125rem', color: '#64748b', marginTop: 2 }}>
-                Terkunci maks. 3 pesan/siswa: (1) Daftar, (2) Terverifikasi, (3) Kelulusan khusus siswa Lulus
+                Aktif 2 pesan/siswa: (1) Konfirmasi Daftar & Jadwal Verifikasi, (2) Pengumuman Kelulusan khusus siswa Lulus
               </p>
             </div>
             <span
